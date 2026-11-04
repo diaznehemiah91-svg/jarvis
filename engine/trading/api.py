@@ -218,6 +218,20 @@ def setApiKey(provider: str = "finnhub", key: str = ""):
     return json.dumps({"error": f"unknown provider {provider}"})
 
 
+# ── Webull (read-only) ────────────────────────────────────────────────────────
+
+@eel.expose
+def getWebullPortfolio():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.get_portfolio())
+
+
+@eel.expose
+def getWebullStatus():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.status())
+
+
 # ── Background refresh ────────────────────────────────────────────────────────
 
 def _background_refresh():

@@ -265,6 +265,16 @@ def getNewsStatus():
     from engine.trading import news_aggregator as na
     return json.dumps(na.status())
 
+@api('getWebullPortfolio')
+def getWebullPortfolio():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.get_portfolio())
+
+@api('getWebullStatus')
+def getWebullStatus():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.status())
+
 @api('searchTicker')
 def searchTicker(query='', limit=15):
     from engine.trading.tickers import search_ticker

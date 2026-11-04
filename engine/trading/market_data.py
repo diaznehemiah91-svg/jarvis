@@ -25,6 +25,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 from engine.trading import finnhub_client as finnhub
+from engine.trading import webull_client as webull
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP, get_sector_for_ticker
 
 DB_PATH = "jarvis.db"
@@ -62,9 +63,10 @@ def fetch_ticker_data(ticker: str, days: int = 30, live: bool = False) -> list[d
     cur = con.cursor()
 
     finnhub_live = finnhub.is_configured()
+    webull_live = webull.is_configured()
     # Re-pull today's row once it's older than the freshness window, not just
     # once per day — otherwise intraday prices freeze at the first fetch.
-    window = QUOTE_FRESH_SEC if finnhub_live else YF_FRESH_SEC
+    window = QUOTE_FRESH_SEC if (finnhub_live or webull_live) else YF_FRESH_SEC
     cur.execute(
         "SELECT 1 FROM market_data WHERE ticker=? AND trade_date=? "
         "AND fetched_at >= datetime('now', ?) LIMIT 1",
@@ -105,8 +107,12 @@ def _pull_from_finnhub(ticker: str) -> None:
     signal sharpens over time as JARVIS runs each day.
     """
     q = finnhub.get_quote(ticker)
-    if not q:
-        return
+    if q:
+        _upsert_today(ticker, q, "finnhub")
+
+
+def _upsert_today(ticker: str, q: dict, source: str) -> None:
+    """Write a live quote {c, o, h, l, v?} as today's market_data row and refresh its EMA."""
     try:
         close = float(q.get("c") or 0)
         if close <= 0:
@@ -114,6 +120,7 @@ def _pull_from_finnhub(ticker: str) -> None:
         open_ = float(q.get("o") or close)
         high = float(q.get("h") or close)
         low = float(q.get("l") or close)
+        volume = int(q.get("v") or 0)
         today = datetime.now().strftime("%Y-%m-%d")
 
         # Recompute EMA over historical closes + today's close
@@ -128,7 +135,7 @@ def _pull_from_finnhub(ticker: str) -> None:
         closes.append(close)
         ema21 = _ema(closes, 21)[-1]
 
-        # Volume isn't on the free /quote endpoint; keep any prior value or 0.
+        # Finnhub's free /quote has no volume (0) — keep any prior value then.
         cur.execute(
             """
             INSERT INTO market_data
@@ -137,15 +144,16 @@ def _pull_from_finnhub(ticker: str) -> None:
             ON CONFLICT(ticker, trade_date) DO UPDATE SET
                 open=excluded.open, high=excluded.high, low=excluded.low,
                 close=excluded.close, ema_21=excluded.ema_21,
+                volume=CASE WHEN excluded.volume > 0 THEN excluded.volume ELSE market_data.volume END,
                 fetched_at=datetime('now')
             """,
             (ticker, today, round(open_, 2), round(high, 2), round(low, 2),
-             round(close, 2), 0, round(ema21, 2), 1.0),
+             round(close, 2), volume, round(ema21, 2), 1.0),
         )
         con.commit()
         con.close()
     except Exception as e:
-        print(f"[market_data] finnhub snapshot error for {ticker}: {e}")
+        print(f"[market_data] {source} snapshot error for {ticker}: {e}")
 
 
 def _pull_from_yfinance(ticker: str, days: int) -> None:
@@ -383,6 +391,14 @@ def refresh_all_tickers(days: int = 30) -> dict:
     """Bulk-refresh market data for all tracked tickers. Returns summary."""
     tickers = get_all_tickers() + ["^VIX", "SPY"]
     ok, failed = [], []
+    # One batched Webull call refreshes most tickers at once; anything it misses
+    # falls through to the per-ticker Finnhub/yfinance path below.
+    if webull.is_configured():
+        try:
+            for sym, q in webull.get_snapshots(tickers).items():
+                _upsert_today(sym, q, "webull")
+        except Exception as e:
+            print(f"[refresh] webull snapshot batch failed: {e}")
     for t in tickers:
         try:
             fetch_ticker_data(t, days, live=True)

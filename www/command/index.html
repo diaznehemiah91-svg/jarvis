@@ -91,6 +91,9 @@
   <button class="rail-btn" data-view="news" title="Market News">
     <span class="rail-ico">⚡</span><span class="rail-lbl">News</span>
   </button>
+  <button class="rail-btn" data-view="portfolio" title="Webull Portfolio">
+    <span class="rail-ico">◎</span><span class="rail-lbl">Webull</span>
+  </button>
   <div class="rail-spacer"></div>
   <button class="rail-btn" id="refreshBtn" title="Refresh all data (R)">
     <span class="rail-ico">⟳</span><span class="rail-lbl">Sync</span>
@@ -337,6 +340,25 @@
     <!-- Flow stats header -->
     <div class="flow-stats-bar" id="flowStatsBar"></div>
     <div class="flow-list" id="flowList"></div>
+  </section>
+
+  <!-- ── WEBULL PORTFOLIO ─────────────────────────────────────────────── -->
+  <section class="view" id="view-portfolio">
+    <div class="view-head">
+      <h2>WEBULL PORTFOLIO</h2>
+      <span class="pf-updated" id="pfUpdated"></span>
+    </div>
+    <div class="pf-stats" id="pfStats"></div>
+    <div class="pf-table-wrap">
+      <table class="pf-table">
+        <thead><tr>
+          <th>Symbol</th><th>Qty</th><th>Avg cost</th><th>Last</th>
+          <th>Mkt value</th><th>Unrealized P&amp;L</th><th>%</th>
+        </tr></thead>
+        <tbody id="pfRows"></tbody>
+      </table>
+    </div>
+    <div class="pf-msg" id="pfMsg"></div>
   </section>
 
 </main>
