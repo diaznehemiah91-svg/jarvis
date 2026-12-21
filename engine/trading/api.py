@@ -201,8 +201,20 @@ def searchTicker(query: str, limit: int = 15):
 
 @eel.expose
 def getDataStatus():
+    """Merged quote-feed status. A live broker (Webull/Robinhood) wins the badge;
+    otherwise the Finnhub view is reported. Both sub-statuses are attached."""
     from engine.trading import finnhub_client as finnhub
-    return json.dumps(finnhub.status())
+    from engine.trading import broker_client as broker
+    fh = finnhub.status()
+    bk = broker.status()
+    if bk.get("mode") == "LIVE":
+        merged = {**fh, **bk}
+    else:
+        merged = dict(fh)
+        merged["label"] = "LIVE · FINNHUB" if fh.get("mode") == "LIVE" else None
+    merged["finnhub"] = fh
+    merged["broker"] = bk
+    return json.dumps(merged)
 
 
 @eel.expose
@@ -215,6 +227,20 @@ def setApiKey(provider: str = "finnhub", key: str = ""):
         from engine.trading import news_aggregator as na
         return json.dumps(na.set_x_token(key))
     return json.dumps({"error": f"unknown provider {provider}"})
+
+
+@eel.expose
+def setQuoteProvider(provider: str = "auto"):
+    """Choose the live quote source: auto | webull | robinhood | finnhub | off."""
+    from engine.trading import broker_client as broker
+    return json.dumps(broker.set_provider(provider))
+
+
+@eel.expose
+def setRobinhoodCredentials(username: str = "", password: str = "", mfa_secret: str = ""):
+    """Save Robinhood login locally (jarvis.db) and validate with a login."""
+    from engine.trading import broker_client as broker
+    return json.dumps(broker.set_robinhood_credentials(username, password, mfa_secret))
 
 
 # ── Background refresh ────────────────────────────────────────────────────────

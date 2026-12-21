@@ -430,6 +430,59 @@
       Stored locally in <code>jarvis.db</code>; also settable via the <code>X_BEARER_TOKEN</code> env var.
     </div>
 
+    <!-- ── Broker quote feeds: Webull + Robinhood ───────────────────── -->
+    <div class="settings-divider"></div>
+
+    <div class="settings-head" style="margin-bottom:4px">
+      <div class="card-eyebrow">LIVE QUOTES · BROKER FEEDS</div>
+      <h3 style="font-size:15px">Webull &amp; Robinhood</h3>
+      <p class="settings-sub">Feed JARVIS live quotes from your brokers.
+        <b>Webull is 100% free and needs no login.</b> Robinhood needs your own
+        account login (stored only on this machine).</p>
+    </div>
+
+    <div class="settings-status" id="brokerStatus">
+      <span class="settings-status-dot" style="background:var(--text-faint)"></span>
+      <span id="brokerStatusText">Checking quote source…</span>
+    </div>
+
+    <label class="settings-label" for="quoteProvider">QUOTE SOURCE</label>
+    <div class="settings-key-row">
+      <select id="quoteProvider" class="settings-select">
+        <option value="auto">Auto — Webull → Robinhood → Finnhub → Sim</option>
+        <option value="webull">Webull only (free, no login)</option>
+        <option value="robinhood">Robinhood only (login required)</option>
+        <option value="finnhub">Finnhub only</option>
+        <option value="off">Off — simulation</option>
+      </select>
+    </div>
+    <div class="settings-msg" id="quoteProviderMsg"></div>
+
+    <label class="settings-label" style="margin-top:10px">ROBINHOOD LOGIN · OPTIONAL</label>
+    <div class="settings-key-row">
+      <input type="text" id="rhUser" placeholder="Robinhood email / username" autocomplete="off" spellcheck="false" />
+    </div>
+    <div class="settings-key-row" style="margin-top:6px">
+      <input type="password" id="rhPass" placeholder="Robinhood password" autocomplete="off" spellcheck="false" />
+      <button class="settings-eye" id="rhPassToggle" title="Show / hide">👁</button>
+    </div>
+    <div class="settings-key-row" style="margin-top:6px">
+      <input type="password" id="rhMfa" placeholder="2FA / MFA secret (base32) — only if 2FA is on" autocomplete="off" spellcheck="false" />
+    </div>
+
+    <div class="settings-actions">
+      <button class="settings-save" id="rhSave">Save &amp; Log In</button>
+      <button class="settings-clear" id="rhClear">Clear</button>
+    </div>
+
+    <div class="settings-msg" id="rhMsg"></div>
+
+    <div class="settings-note">
+      Webull uses its public quote gateway — no account or key. Robinhood needs
+      <code>pip install -r requirements-brokers.txt</code> and your login; credentials
+      are stored locally in <code>jarvis.db</code> and sent only to Robinhood, never hardcoded.
+    </div>
+
     <!-- ── Squawk Box toggle ─────────────────────────────────────────── -->
     <div class="settings-divider"></div>
 

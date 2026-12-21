@@ -889,10 +889,10 @@ function renderDataBadge() {
   const live = s.mode === 'LIVE';
   badge.classList.toggle('live', live);
   badge.classList.toggle('sim', !live);
-  txt.textContent = live ? 'LIVE · FINNHUB' : 'SIM MODE';
+  txt.textContent = s.label || (live ? 'LIVE' : 'SIM MODE');
   badge.title = live
-    ? 'Live market data via Finnhub'
-    : 'Simulation mode — add a Finnhub key in engine/config.py for live data';
+    ? `Live market data · ${(s.provider || 'feed').toUpperCase()}`
+    : 'Simulation mode — enable a Webull/Robinhood/Finnhub feed in ⚙ KEYS for live data';
 }
 
 // ════ TICKER TAPE ═══════════════════════════════════════════════════════════
@@ -1015,6 +1015,72 @@ function initSettings() {
       document.getElementById('squawkState').textContent = sq.checked ? 'ON' : 'OFF';
     });
   }
+
+  // Broker quote feeds (Webull / Robinhood)
+  const qp = document.getElementById('quoteProvider');
+  if (qp) qp.addEventListener('change', saveQuoteProvider);
+  document.getElementById('rhSave')?.addEventListener('click', saveRobinhood);
+  document.getElementById('rhClear')?.addEventListener('click', clearRobinhood);
+  document.getElementById('rhPassToggle')?.addEventListener('click', () => {
+    const inp = document.getElementById('rhPass');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  });
+}
+
+async function saveQuoteProvider() {
+  const val = document.getElementById('quoteProvider').value;
+  const msg = document.getElementById('quoteProviderMsg');
+  msg.innerHTML = '<span style="color:var(--cyan)">Switching quote source…</span>';
+  const bk = await call('setQuoteProvider', val);
+  renderBrokerStatus({ broker: bk, mode: State.dataStatus?.mode });
+  await loadBrokerStatus();
+  msg.innerHTML = '<span style="color:var(--green)">✓ Quote source set.</span>';
+  toast('Quote source', `Live quotes: ${val.toUpperCase()}`, 'success');
+}
+
+async function saveRobinhood() {
+  const user = (document.getElementById('rhUser').value || '').trim();
+  const pass = (document.getElementById('rhPass').value || '').trim();
+  const mfa = (document.getElementById('rhMfa').value || '').trim();
+  const msg = document.getElementById('rhMsg');
+  if (!user || !pass) { msg.innerHTML = '<span style="color:var(--red)">Enter username and password.</span>'; return; }
+  msg.innerHTML = '<span style="color:var(--cyan)">Logging in to Robinhood…</span>';
+  const st = await call('setRobinhoodCredentials', user, pass, mfa);
+  if (st?.valid) {
+    msg.innerHTML = '<span style="color:var(--green)">✓ Logged in. Set source to Robinhood or Auto to use it.</span>';
+    toast('Robinhood', 'Login successful — live quotes available.', 'success');
+  } else {
+    msg.innerHTML = `<span style="color:var(--gold)">${st?.message || 'Could not log in. Check credentials / 2FA.'}</span>`;
+  }
+  await loadBrokerStatus();
+}
+
+async function clearRobinhood() {
+  document.getElementById('rhUser').value = '';
+  document.getElementById('rhPass').value = '';
+  document.getElementById('rhMfa').value = '';
+  await call('setRobinhoodCredentials', '', '', '');
+  document.getElementById('rhMsg').innerHTML = '<span style="color:var(--text-dim)">Robinhood credentials cleared.</span>';
+  await loadBrokerStatus();
+}
+
+async function loadBrokerStatus() {
+  const st = await call('getDataStatus');
+  if (st) { State.dataStatus = st; renderDataBadge(); renderBrokerStatus(st); }
+}
+
+function renderBrokerStatus(st) {
+  const bk = (st && st.broker) || {};
+  const dot = document.querySelector('#brokerStatus .settings-status-dot');
+  const txt = document.getElementById('brokerStatusText');
+  const sel = document.getElementById('quoteProvider');
+  if (sel && bk.preference) sel.value = bk.preference;
+  const live = bk.mode === 'LIVE';
+  if (dot) dot.style.background = live ? 'var(--green)' : 'var(--text-faint)';
+  if (!txt) return;
+  if (live) txt.innerHTML = `<b style="color:var(--green)">${(bk.provider || '').toUpperCase()}</b> — live broker quotes active`;
+  else if (st && st.mode === 'LIVE') txt.innerHTML = '<span style="color:var(--cyan)">Finnhub live</span> — broker feeds idle';
+  else txt.innerHTML = '<span style="color:var(--text-dim)">Simulation — choose Webull for free live quotes</span>';
 }
 
 function initSquawk() {
@@ -1032,6 +1098,7 @@ function openSettings() {
   document.getElementById('finnhubKeyInput').focus();
   renderSettingsStatus(State.dataStatus);
   loadNewsStatus();
+  loadBrokerStatus();
   // Reflect current squawk state
   if (window.Squawk) {
     const sq = document.getElementById('squawkToggle');

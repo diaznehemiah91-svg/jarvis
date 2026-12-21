@@ -36,6 +36,27 @@ RSS_FEEDS = [
     ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex"),
 ]
 
+# ── Broker quote feeds: Webull (free/keyless) + Robinhood (login) ─────────────
+# JARVIS can pull live quotes straight from the brokers you already use.
+#
+#   QUOTE_PROVIDER controls the quote source priority:
+#     "auto"      → prefer Webull (free, no login), else Robinhood if logged in,
+#                   else fall back to Finnhub / yfinance / simulation (default)
+#     "webull"    → force the free keyless Webull feed
+#     "robinhood" → force Robinhood (needs the credentials below)
+#     "finnhub"   → ignore brokers, use the Finnhub key only
+#     "off"       → no broker feed
+#
+# Webull needs NO account or key — it uses the public quote gateway.
+# Robinhood needs your own login. Prefer setting these via the ⚙ KEYS panel
+# (stored locally in jarvis.db) rather than hardcoding them here. If you do use
+# env vars, never commit real credentials to source control.
+QUOTE_PROVIDER = os.environ.get("JARVIS_QUOTE_PROVIDER", "auto")
+ROBINHOOD_USERNAME = os.environ.get("ROBINHOOD_USERNAME", "")
+ROBINHOOD_PASSWORD = os.environ.get("ROBINHOOD_PASSWORD", "")
+# TOTP secret (the base32 string from RH's authenticator-app setup), only if 2FA is on.
+ROBINHOOD_MFA_SECRET = os.environ.get("ROBINHOOD_MFA_SECRET", "")
+
 # ── Optional premium flow APIs (add later if you want) ────────────────────────
 UNUSUAL_WHALES_KEY = os.environ.get("UNUSUAL_WHALES_KEY", "")
 TRADIER_TOKEN = os.environ.get("TRADIER_TOKEN", "")

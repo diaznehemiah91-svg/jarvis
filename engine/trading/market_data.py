@@ -24,6 +24,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 from engine.trading import finnhub_client as finnhub
+from engine.trading import broker_client as broker
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP, get_sector_for_ticker
 
 DB_PATH = "jarvis.db"
@@ -60,14 +61,22 @@ def fetch_ticker_data(ticker: str, days: int = 30) -> list[dict]:
     already_fresh = cur.fetchone() is not None
     con.close()
 
-    # 1. Finnhub real-time quote → today's snapshot (primary source)
+    # 1. Broker real-time quote (Webull / Robinhood) → today's snapshot.
+    #    Highest priority: these carry intraday volume, which the free Finnhub
+    #    /quote endpoint does not. Succeeds silently or falls through.
+    broker_live = broker.is_configured()
+    got_broker = False
+    if not already_fresh and broker_live:
+        got_broker = _pull_from_broker(ticker)
+
+    # 2. Finnhub real-time quote → today's snapshot (fallback price source)
     finnhub_live = finnhub.is_configured()
-    if not already_fresh and finnhub_live:
+    if not already_fresh and not got_broker and finnhub_live:
         _pull_from_finnhub(ticker)
 
-    # 2. yfinance historical backfill — only when Finnhub isn't the source
-    #    (gives richer EMA history; skipped to avoid noise when a key is set)
-    if not already_fresh and not finnhub_live and YF_AVAILABLE:
+    # 3. yfinance historical backfill — only when no live quote source is active
+    #    (gives richer EMA history; skipped to avoid noise when a feed is set)
+    if not already_fresh and not got_broker and not finnhub_live and YF_AVAILABLE:
         _pull_from_yfinance(ticker, days)
 
     rows = _load_from_db(ticker, days)
@@ -80,6 +89,75 @@ def fetch_ticker_data(ticker: str, days: int = 30) -> list[dict]:
         rows = _load_from_db(ticker, days)
 
     return rows
+
+
+def _pull_from_broker(ticker: str) -> bool:
+    """Fetch a real-time quote from the active broker (Webull/Robinhood) and
+    upsert it as today's market_data row. Unlike Finnhub's free quote, broker
+    snapshots include intraday volume, so volume_ratio stays meaningful.
+
+    Returns True if a row was written, False so callers can fall through.
+    """
+    q = broker.get_quote(ticker)
+    if not q:
+        return False
+    today = datetime.now().strftime("%Y-%m-%d")
+    return _upsert_broker_row(ticker, q, today)
+
+
+def _upsert_broker_row(ticker: str, q: dict, today: str) -> bool:
+    """Write one broker quote as today's market_data row (EMA + volume_ratio)."""
+    try:
+        close = float(q.get("c") or 0)
+        if close <= 0:
+            return False
+        open_ = float(q.get("o") or close)
+        high = float(q.get("h") or close)
+        low = float(q.get("l") or close)
+        vol = int(q.get("v") or 0)
+
+        con = _con()
+        cur = con.cursor()
+        # Recompute EMA over historical closes + today's close.
+        cur.execute(
+            "SELECT close FROM market_data WHERE ticker=? AND trade_date < ? "
+            "ORDER BY trade_date",
+            (ticker, today),
+        )
+        closes = [r[0] for r in cur.fetchall() if r[0]]
+        closes.append(close)
+        ema21 = _ema(closes, 21)[-1]
+
+        # 20-day average volume for a real volume_ratio (whale/sweep detectors).
+        cur.execute(
+            "SELECT volume FROM market_data WHERE ticker=? AND trade_date < ? "
+            "ORDER BY trade_date DESC LIMIT 20",
+            (ticker, today),
+        )
+        prior_vols = [r[0] for r in cur.fetchall() if r[0]]
+        avg_vol = (sum(prior_vols) / len(prior_vols)) if prior_vols else 0
+        vol_ratio = round(vol / avg_vol, 2) if (vol and avg_vol) else 1.0
+
+        cur.execute(
+            """
+            INSERT INTO market_data
+                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ticker, trade_date) DO UPDATE SET
+                open=excluded.open, high=excluded.high, low=excluded.low,
+                close=excluded.close, volume=excluded.volume,
+                ema_21=excluded.ema_21, volume_ratio=excluded.volume_ratio,
+                fetched_at=datetime('now')
+            """,
+            (ticker, today, round(open_, 2), round(high, 2), round(low, 2),
+             round(close, 2), vol, round(ema21, 2), vol_ratio),
+        )
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[market_data] broker snapshot error for {ticker}: {e}")
+        return False
 
 
 def _pull_from_finnhub(ticker: str) -> None:
@@ -363,6 +441,18 @@ def get_sector_snapshot(sector_key: str) -> dict:
 def refresh_all_tickers(days: int = 30) -> dict:
     """Bulk-refresh market data for all tracked tickers. Returns summary."""
     tickers = get_all_tickers() + ["^VIX", "SPY"]
+
+    # Warm today's rows in one batch when a broker feed is active (Robinhood
+    # quotes batch natively; big efficiency win over per-ticker calls).
+    try:
+        if broker.is_configured():
+            today = datetime.now().strftime("%Y-%m-%d")
+            snaps = broker.get_snapshots([t for t in tickers if not t.startswith("^")])
+            for sym, q in (snaps or {}).items():
+                _upsert_broker_row(sym, q, today)
+    except Exception as e:
+        print(f"[refresh] broker batch warm failed: {e}")
+
     ok, failed = [], []
     for t in tickers:
         try:

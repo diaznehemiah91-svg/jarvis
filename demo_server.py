@@ -227,7 +227,17 @@ def runFlowScan(tradier_token='', unusual_whales_key=''):
 @api('getDataStatus')
 def getDataStatus():
     from engine.trading import finnhub_client as finnhub
-    return json.dumps(finnhub.status())
+    from engine.trading import broker_client as broker
+    fh = finnhub.status()
+    bk = broker.status()
+    if bk.get("mode") == "LIVE":
+        merged = {**fh, **bk}
+    else:
+        merged = dict(fh)
+        merged["label"] = "LIVE · FINNHUB" if fh.get("mode") == "LIVE" else None
+    merged["finnhub"] = fh
+    merged["broker"] = bk
+    return json.dumps(merged)
 
 @api('setApiKey')
 def setApiKey(provider='finnhub', key=''):
@@ -238,6 +248,16 @@ def setApiKey(provider='finnhub', key=''):
         from engine.trading import news_aggregator as na
         return json.dumps(na.set_x_token(key))
     return json.dumps({"error": f"unknown provider {provider}"})
+
+@api('setQuoteProvider')
+def setQuoteProvider(provider='auto'):
+    from engine.trading import broker_client as broker
+    return json.dumps(broker.set_provider(provider))
+
+@api('setRobinhoodCredentials')
+def setRobinhoodCredentials(username='', password='', mfa_secret=''):
+    from engine.trading import broker_client as broker
+    return json.dumps(broker.set_robinhood_credentials(username, password, mfa_secret))
 
 @api('getCompanyNews')
 def getCompanyNews(ticker='NVDA', limit=12):

@@ -1729,5 +1729,16 @@ kbd {
   font-family: var(--font-mono); font-size: 11px; font-weight: 600;
   color: var(--text-dim);
 }
+
+/* ── Broker quote source select ─────────────────────────────────────── */
+.settings-select {
+  flex: 1; width: 100%;
+  background: rgba(8,16,28,0.9); color: var(--text);
+  border: 1px solid var(--stroke); border-radius: var(--r-sm);
+  padding: 10px 12px; font-family: var(--font-head); font-size: 13px;
+  cursor: pointer; outline: none;
+}
+.settings-select:focus { border-color: var(--stroke-lit); box-shadow: 0 0 0 2px rgba(0,229,255,0.12); }
+.settings-select option { background: #0a1322; color: var(--text); }
 .squawk-toggle input:checked ~ .squawk-state,
 .squawk-row:has(input:checked) .squawk-state { color: var(--bull-glow); }
