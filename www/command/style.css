@@ -179,7 +179,7 @@ kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 3px; color
 
 .globe-tools, .venues { position: absolute; left: calc(var(--side) + 20px); right: calc(var(--side) + 20px); display: flex; justify-content: center; flex-wrap: wrap; pointer-events: none; }
 .globe-tools > *, .venues > * { pointer-events: auto; }
-.globe-tools { top: 14px; gap: 6px; }
+.globe-tools { top: 46px; gap: 6px; }
 .globe-tools .btn { min-height: 32px; width: 34px; background: rgba(0, 0, 0, .55); }
 .globe-tools .chip { background-color: rgba(0, 0, 0, .55); }
 .venues { bottom: 14px; gap: 2px 6px; }

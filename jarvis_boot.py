@@ -42,7 +42,8 @@ def find_chrome() -> str | None:
 def start_server() -> None:
     """Run the Flask web backend (blocks)."""
     # Import here so the module loads in this process/thread
-    from demo_server import app
+    from demo_server import app, start_engine
+    start_engine()
     app.run(host=HOST, port=PORT, debug=False, use_reloader=False, threaded=True)
 
 

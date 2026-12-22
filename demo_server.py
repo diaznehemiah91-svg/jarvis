@@ -15,7 +15,7 @@ sys.path.insert(0, BASE_DIR)
 # jarvis.db is opened by relative path; the Discord bot opens the same file.
 os.chdir(os.environ.get("CENTRAL_HOME") or BASE_DIR)
 
-from engine.trading import central_agent
+from engine.trading import central_agent, discord_client
 from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
 from engine.trading.market_data import ensure_quote, start_background_refresh
@@ -40,9 +40,13 @@ def _warm_up():
             print(f"[startup] {step.__name__} skipped: {e}")
 
 
-start_background_refresh()          # quotes, forever
-central_agent.start()               # headlines and Discord, forever
-threading.Thread(target=_warm_up, daemon=True, name="central-warmup").start()
+def start_engine():
+    """Everything that runs in the background for as long as the app is open."""
+    start_background_refresh()       # quotes
+    discord_client.start()           # the bot, or plain channel reading without it
+    central_agent.start()            # headlines, scores and the comparison
+    threading.Thread(target=_warm_up, daemon=True, name="central-warmup").start()
+
 
 app = Flask(__name__, static_folder=None)
 
@@ -282,4 +286,5 @@ def searchTicker(query='', limit=15):
     return json.dumps(search_ticker(query, limit))
 
 if __name__ == '__main__':
+    start_engine()
     app.run(host='127.0.0.1', port=8765, debug=False, threaded=True)

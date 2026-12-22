@@ -109,6 +109,7 @@ function renderCentral(before) {
   if (!s) return;
   paint($('marketSplit'), marketSplitHtml(s));
   drawHistory($('history'), s.history || []);
+  $('tickersTitle').textContent = s.room?.connected ? 'Where they split' : 'Most in the news';
   paint($('tickerSplits'), tickerSplitsHtml(s));
   paint($('centralStories'), storiesHtml(s.headlines || [], s, 40));
   if (before) pulseNew('news', before.headlines || [], s.headlines || [], (h) => h.id, (h) => h.score);
@@ -146,7 +147,7 @@ function marketSplitHtml(s) {
 function tickerSplitsHtml(s) {
   const rows = (s.tickers || []).filter((t) => has(t.news) || has(t.room)).slice(0, 14);
   if (!rows.length) return empty('No tickers yet', 'Tickers appear here once headlines or messages mention them.');
-  const word = { opposite: 'Opposite', room_hotter: 'Discord more bullish', news_hotter: 'News more bullish', agree: 'Agree', not_enough: 'Thin' };
+  const word = { opposite: 'Opposite', room_hotter: 'Discord more bullish', news_hotter: 'News more bullish', agree: 'Agree', not_enough: s.room?.connected ? 'Too little data' : '' };
   return `<div class="pairs">${rows.map((t) => `
     <button class="pair" type="button" data-ticker="${esc(t.ticker)}" title="News ${score(t.news)} from ${plural(t.news_n, 'headline')}, Discord ${score(t.room)} from ${plural(t.room_n, 'opinion')}">
       <b>${esc(t.ticker)}</b>${split({ news: t.news, room: t.room, small: true })}

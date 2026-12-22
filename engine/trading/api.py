@@ -7,7 +7,7 @@ import threading
 
 import eel
 
-from engine.trading import central_agent
+from engine.trading import central_agent, discord_client
 from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
@@ -33,6 +33,7 @@ from engine.trading.opportunities import (
 # Initialize DB on import
 init_trading_db()
 start_background_refresh()
+discord_client.start()
 central_agent.start()
 
 
