@@ -63,6 +63,20 @@ def board(symbols: list[str]) -> dict:
     return {s: _board[s] for s in symbols if s in _board}
 
 
+def ensure_quote(symbol: str) -> None:
+    """Fetch one quote now for a symbol nobody is tracking, such as one typed in search."""
+    symbol = symbol.upper()
+    if symbol in _board or not live_source_configured():
+        return
+    if webull.is_configured():
+        for sym, q in webull.get_snapshots([symbol]).items():
+            post_to_board(sym, q, "webull")
+            _upsert_today(sym, q, "webull")
+        _backfill_history([symbol])
+    if symbol not in _board and finnhub.is_configured():
+        _pull_from_finnhub(symbol)
+
+
 def live_source_configured() -> bool:
     """True when prices should come from a real feed, so nothing may be invented."""
     return finnhub.is_configured() or webull.is_configured()
@@ -242,8 +256,8 @@ def _pull_from_yfinance(ticker: str, days: int) -> None:
 # Approximate price anchors so synthetic data looks realistic per name.
 _PRICE_ANCHORS = {
     "NVDA": 135, "AMD": 165, "AVGO": 175, "INTC": 22, "ARM": 140,
-    "SNPS": 480, "CDNS": 300, "ANSS": 350, "TSM": 200, "ASML": 720,
-    "AMAT": 175, "AMKR": 28, "ASX": 11, "SPIL": 12, "MU": 105,
+    "SNPS": 480, "CDNS": 300, "TSM": 200, "ASML": 720,
+    "AMAT": 175, "AMKR": 28, "ASX": 11, "MU": 105,
     "SMCI": 38, "DELL": 130, "HPE": 21, "VRT": 115, "ETN": 320,
     "MOD": 110, "ANET": 400, "CSCO": 58, "MRVL": 88, "CRDO": 65,
     "CIEN": 78, "NOK": 4.5, "CEG": 280, "NEE": 72, "GEV": 480,

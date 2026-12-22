@@ -1,9 +1,9 @@
 """
-JARVIS boot launcher.
+LA CENTRAL SRT launcher.
 
-Starts the JARVIS web backend, waits until it's ready, then opens the
-Command Center in a clean Chrome application window (no tabs / address bar).
-Designed to be launched at Windows startup via start_jarvis.bat.
+Starts the web server, waits until it answers, then opens the command center in
+its own Chrome window. start_jarvis.bat runs this at Windows startup. The file
+names keep the old "jarvis" so existing startup shortcuts go on working.
 
 Usage:
     python jarvis_boot.py
@@ -19,7 +19,7 @@ import webbrowser
 HOST = "127.0.0.1"
 PORT = 8765
 URL = f"http://localhost:{PORT}/command/"          # health check / base
-BOOT_URL = f"{URL}#worldmap"                       # boots onto the Live 3D Map
+BOOT_URL = f"{URL}#central"
 
 
 def find_chrome() -> str | None:
@@ -69,33 +69,31 @@ def open_app_window() -> None:
             f"--user-data-dir={os.path.join(os.path.expanduser('~'), '.jarvis-chrome')}",
         ])
     else:
-        print("[jarvis] Chrome not found — opening in default browser.")
+        print("[central] Chrome not found, opening your default browser.")
         webbrowser.open(BOOT_URL)
 
 
 def main() -> None:
     print("=" * 52)
-    print("  J.A.R.V.I.S  —  Command Center booting…")
+    print("  LA CENTRAL SRT is starting")
     print("=" * 52)
 
     server_thread = threading.Thread(target=start_server, daemon=True)
     server_thread.start()
 
-    print(f"[jarvis] starting backend on {URL} …")
+    print(f"[central] starting the server on {URL}")
     if wait_for_server():
-        print("[jarvis] backend ready — launching Live 3D Map window")
-        print(f"[jarvis] chrome URL: {BOOT_URL}")
-        open_app_window()
+        print(f"[central] ready at {BOOT_URL}")
     else:
-        print("[jarvis] backend did not respond in time; opening anyway")
-        open_app_window()
+        print("[central] the server is slow to answer; opening the window anyway")
+    open_app_window()
 
     # Keep the process (and server) alive while the dashboard is open.
     try:
         while True:
             time.sleep(3600)
     except KeyboardInterrupt:
-        print("\n[jarvis] shutting down. Goodbye, sir.")
+        print("\n[central] stopped.")
 
 
 if __name__ == "__main__":

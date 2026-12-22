@@ -12,7 +12,7 @@ from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.market_data import (
-    get_sector_snapshot, get_technical_bias, start_background_refresh,
+    ensure_quote, get_sector_snapshot, get_technical_bias, start_background_refresh,
 )
 from engine.trading.sentiment import (
     score_reddit, score_news, get_aggregate_sentiment,
@@ -164,7 +164,8 @@ def getSectorHeatmap():
 
 @eel.expose
 def getTickerAssessment(ticker: str):
-    return json.dumps(score_ticker(ticker))
+    ensure_quote(ticker)
+    return json.dumps(score_ticker(ticker.upper()))
 
 
 # ── News engine ───────────────────────────────────────────────────────────────

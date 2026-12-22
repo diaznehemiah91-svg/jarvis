@@ -67,7 +67,7 @@ def generate_full_briefing() -> dict:
             "type": "WHALE_BLOCK",
             "priority": _priority_label(0.5, fa.get("size_usd", 0)),
             "title": f"WHALE BLOCK [{fa['direction'].upper()}]: {fa['ticker']} — {fa.get('size_usd', 0):,.0f} USD",
-            "body": _whale_body(fa, ripple),
+            "body": _whale_body(fa),
             "data": {**fa, "ripple": ripple},
             "timestamp": fa["alerted_at"],
         })
@@ -141,11 +141,9 @@ def _regime_body(regime: dict) -> str:
     return ", ".join(bits) + ". " + ". ".join(regime["actions"][:2]) + "."
 
 
-def _whale_body(alert: dict, ripple: dict) -> str:
-    downstream = ", ".join(r["sector_name"] for r in ripple.get("ripple_effects", []))
-    text = (f"{alert['ticker']} traded {alert.get('details', {}).get('volume_ratio', '?')}x its average volume "
+def _whale_body(alert: dict) -> str:
+    return (f"{alert['ticker']} traded {alert.get('details', {}).get('volume_ratio', '?')}x its average volume "
             f"while the price barely moved, which can mean large blocks changing hands.")
-    return text + (f" Related sectors: {downstream}." if downstream else "")
 
 
 def _sweep_body(alert: dict) -> str:
@@ -162,13 +160,13 @@ def get_dca_candidates(regime: dict) -> list[dict]:
     mode = regime.get("regime", "risk_on")
 
     dca_targets = {
-        "NVDA": {"name": "NVIDIA",              "rationale": "AI GPU monopoly — accumulate on dips"},
-        "AMD":  {"name": "AMD",                 "rationale": "AI GPU + data center chips at value"},
-        "TSM":  {"name": "TSMC",                "rationale": "Only leading-edge foundry globally"},
-        "ANET": {"name": "Arista Networks",     "rationale": "AI networking switching backbone"},
-        "CEG":  {"name": "Constellation Energy","rationale": "Nuclear baseload for AI data centers"},
-        "PLTR": {"name": "Palantir",            "rationale": "Government + enterprise AI platform"},
-        "ARM":  {"name": "ARM Holdings",        "rationale": "CPU IP for every AI edge device"},
+        "NVDA": {"name": "NVIDIA",              "rationale": "Leads AI chips"},
+        "AMD":  {"name": "AMD",                 "rationale": "AI and data center chips"},
+        "TSM":  {"name": "TSMC",                "rationale": "Makes most of the world's leading-edge chips"},
+        "ANET": {"name": "Arista Networks",     "rationale": "Switches inside AI data centers"},
+        "CEG":  {"name": "Constellation Energy","rationale": "Nuclear power for data centers"},
+        "PLTR": {"name": "Palantir",            "rationale": "AI software for government and business"},
+        "ARM":  {"name": "ARM Holdings",        "rationale": "Chip designs inside most phones and devices"},
     }
 
     results = []

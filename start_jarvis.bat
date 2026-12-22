@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  J.A.R.V.I.S  -  Command Center launcher
+REM  LA CENTRAL SRT launcher
 REM  Starts the backend and opens the dashboard in a Chrome app
 REM  window. Double-click to run, or let Windows run it at boot.
 REM ============================================================

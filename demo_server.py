@@ -18,7 +18,7 @@ os.chdir(os.environ.get("CENTRAL_HOME") or BASE_DIR)
 from engine.trading import central_agent
 from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
-from engine.trading.market_data import start_background_refresh
+from engine.trading.market_data import ensure_quote, start_background_refresh
 from engine.trading.sentiment import score_reddit, score_news, get_sector_sentiment
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.regime import compute_regime_score, detect_rotation
@@ -249,7 +249,8 @@ def getSectorHeatmap():
 
 @api('getTickerAssessment')
 def getTickerAssessment(ticker='NVDA'):
-    return json.dumps(score_ticker(ticker))
+    ensure_quote(ticker)
+    return json.dumps(score_ticker(ticker.upper()))
 
 @api('runFlowScan')
 def runFlowScan(tradier_token='', unusual_whales_key=''):

@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
 import uuid
@@ -72,8 +73,9 @@ TOKEN_CHECK_EVERY = 5      # seconds between "approved yet?" polls
 TOKEN_CREATE_EVERY = 60    # never ask Webull for tokens in a tight loop
 RETRY_AFTER = 30           # pause after a refused or unreachable handshake
 LIVE_FOR = 15 * 60         # a feed is "live" only this long after a real quote
+UNKNOWN_FOR = 24 * 3600
 
-# Funds that trade like stocks but that Webull files under another category.
+# Funds, for the calls that want to know (company news).
 ETFS = {
     "SPY", "QQQ", "IWM", "DIA", "VTI", "VOO", "GLD", "SLV", "TLT", "HYG", "SMH", "SOXX", "SOXL",
     "SOXS", "TQQQ", "SQQQ", "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLC", "XBI",
@@ -86,6 +88,7 @@ _cache: dict = {}
 _state = {"error": None, "error_at": 0.0, "quote_at": 0.0, "ok_at": 0.0, "token_needed": None}
 _token = {"value": "", "status": "", "loaded": False, "checked": 0.0, "created": 0.0}
 _etf_seen: set = set()
+_unknown: dict = {}        # symbols Webull rejected, with the time it did
 
 
 # ── Credentials ───────────────────────────────────────────────────────────────
@@ -124,6 +127,7 @@ def set_credentials(app_key: str = "", app_secret: str = "", region: str = "") -
     store.set_setting(K_TOKEN, "")
     with _lock:
         _cache.clear()
+        _unknown.clear()
         _state.update(error=None, error_at=0.0, quote_at=0.0, ok_at=0.0, token_needed=None)
         _token.update(value="", status="", loaded=False, checked=0.0, created=0.0)
     if is_configured():
@@ -212,8 +216,15 @@ def _reason(payload) -> str:
     return "no details given"
 
 
-def _request(method: str, path: str, query: dict | None = None, body=None, timeout: float = 10):
-    """Signed call with the token handshake in front. None on any failure."""
+def _request(method: str, path: str, query: dict | None = None, body=None, timeout: float = 10,
+             rejected: list | None = None):
+    """
+    Signed call with the token handshake in front. None on any failure.
+
+    One unknown symbol makes Webull refuse a whole batch and name the culprits,
+    as in "... does not exist in the category. [ABC, XYZ]". Pass `rejected` to
+    collect those names so the caller can ask again without them.
+    """
     if not is_configured() or not _token_ready():
         return None
     code, payload = _http(method, path, query, body, timeout)
@@ -224,7 +235,12 @@ def _request(method: str, path: str, query: dict | None = None, body=None, timeo
         # Token expired or was revoked: drop it so the next call starts a new one.
         _set_token("", "")
     if code:
-        _fail(f"Webull answered {code} on {path}: {_reason(payload)}")
+        reason = _reason(payload)
+        named = re.search(r"\[([^\]]+)\]", reason) if rejected is not None else None
+        if named:
+            rejected.extend(x.strip().upper() for x in named.group(1).split(",") if x.strip())
+        else:
+            _fail(f"Webull answered {code} on {path}: {reason}")
     return None
 
 
@@ -361,7 +377,10 @@ def _parse_quote(q: dict) -> dict | None:
     out = {
         "c": close,                               # regular-session price
         "o": _num(q.get("open")), "h": _num(q.get("high")), "l": _num(q.get("low")),
-        "pc": _num(q.get("pre_close")), "v": _num(q.get("volume")),
+        "pc": _num(q.get("pre_close")),
+        # Before the open this field counts pre-market shares while the prices
+        # still belong to the last session.
+        "v": _num(q.get("volume")) if q.get("trade_status") != "PRE" else None,
         "chg_pct": ratio * 100 if ratio is not None else None,
         "ts": _ms(q.get("last_trade_time")),
     }
@@ -379,17 +398,46 @@ def _parse_quote(q: dict) -> dict | None:
     return out
 
 
+def _wb(symbol: str) -> str:
+    """Share classes are written BRK.B or BRK-B elsewhere and 'BRK B' at Webull."""
+    return re.sub(r"[.\-]", " ", symbol)
+
+
+def _in_batches(symbols: list[str], size: int, ask) -> list:
+    """
+    Call ask(webull_symbols, rejected) per batch and join the rows. Symbols
+    Webull does not know are dropped, remembered for a day, and the batch is
+    asked again.
+    """
+    now, rows = time.time(), []
+    todo = [s for s in symbols if now - _unknown.get(s, 0) > UNKNOWN_FOR]
+    for i in range(0, len(todo), size):
+        batch = {_wb(s): s for s in todo[i:i + size]}
+        for _ in range(3):
+            if not batch:
+                break
+            rejected: list = []
+            found = ask(list(batch), rejected)
+            for r in rejected:
+                if r in batch:
+                    _unknown[batch.pop(r)] = now
+            if not rejected:
+                rows += [(batch[str(r["symbol"]).upper()], r) for r in found
+                         if isinstance(r, dict) and str(r.get("symbol") or "").upper() in batch]
+                break
+    return rows
+
+
 def _snapshot_batch(symbols: list[str], category: str) -> dict:
+    def ask(syms, rejected):
+        return _rows(_request("GET", P_SNAPSHOT, {
+            "symbols": ",".join(syms), "category": category,
+            "extend_hour_required": "true", "overnight_required": "true"}, rejected=rejected), "snapshots", "quotes")
     out = {}
-    for i in range(0, len(symbols), SNAPSHOT_CHUNK):
-        data = _request("GET", P_SNAPSHOT, {
-            "symbols": ",".join(symbols[i:i + SNAPSHOT_CHUNK]), "category": category,
-            "extend_hour_required": "true", "overnight_required": "true",
-        })
-        for q in _rows(data, "snapshots", "quotes"):
-            parsed = _parse_quote(q) if isinstance(q, dict) else None
-            if parsed:
-                out[str(q["symbol"]).upper()] = parsed
+    for symbol, row in _in_batches(symbols, SNAPSHOT_CHUNK, ask):
+        parsed = _parse_quote(row)
+        if parsed:
+            out[symbol] = parsed
     return out
 
 
@@ -398,14 +446,14 @@ def get_snapshots(symbols: list[str]) -> dict:
     syms = list(dict.fromkeys(s.upper() for s in symbols if s and not s.startswith("^")))
     if not syms or not is_configured():
         return {}
-    etfs = [s for s in syms if s in ETFS or s in _etf_seen]
+    # US_STOCK answers for funds as well; US_ETF is only asked for what it leaves out.
+    etfs = [s for s in syms if s in _etf_seen]
     stocks = [s for s in syms if s not in etfs]
     out = _snapshot_batch(stocks, "US_STOCK") if stocks else {}
     if etfs:
         out.update(_snapshot_batch(etfs, "US_ETF"))
     if out:
-        # Anything Webull did not know as a stock may be a fund; ask once and remember.
-        missing = [s for s in stocks if s not in out and s not in _etf_seen]
+        missing = [s for s in stocks if s not in out]
         if missing:
             found = _snapshot_batch(missing, "US_ETF")
             _etf_seen.update(found)
@@ -425,25 +473,23 @@ def get_index(symbol: str) -> float | None:
 
 def get_daily_bars(symbols: list[str], count: int = 60) -> dict:
     """{SYMBOL: [{date, o, h, l, c, v}, ...oldest first]} of real daily history."""
-    out: dict = {}
     if not is_configured():
-        return out
-    groups = {"US_ETF": [s for s in symbols if s in ETFS or s in _etf_seen]}
-    groups["US_STOCK"] = [s for s in symbols if s not in groups["US_ETF"] and not s.startswith("^")]
-    for category, syms in groups.items():
-        for i in range(0, len(syms), BARS_CHUNK):
-            data = _request("POST", P_BARS, body={
-                "symbols": syms[i:i + BARS_CHUNK], "category": category, "timespan": "D", "count": str(count)})
-            for item in _rows(data, "result"):
-                rows = []
-                for b in (item.get("result") or []) if isinstance(item, dict) else []:
-                    c = _num(b.get("close"))
-                    if c and b.get("time"):
-                        rows.append({"date": str(b["time"])[:10], "o": _num(b.get("open")) or c,
-                                     "h": _num(b.get("high")) or c, "l": _num(b.get("low")) or c,
-                                     "c": c, "v": int(_num(b.get("volume")) or 0)})
-                if rows and item.get("symbol"):
-                    out[str(item["symbol"]).upper()] = sorted(rows, key=lambda r: r["date"])
+        return {}
+
+    def ask(syms, rejected):
+        return _rows(_request("POST", P_BARS, body={
+            "symbols": syms, "category": "US_STOCK", "timespan": "D", "count": str(count)}, rejected=rejected), "result")
+    out: dict = {}
+    for symbol, item in _in_batches([s for s in symbols if not s.startswith("^")], BARS_CHUNK, ask):
+        rows = []
+        for b in item.get("result") or []:
+            c = _num(b.get("close"))
+            if c and b.get("time"):
+                rows.append({"date": str(b["time"])[:10], "o": _num(b.get("open")) or c,
+                             "h": _num(b.get("high")) or c, "l": _num(b.get("low")) or c,
+                             "c": c, "v": int(_num(b.get("volume")) or 0)})
+        if rows:
+            out[symbol] = sorted(rows, key=lambda r: r["date"])
     return out
 
 

@@ -117,23 +117,22 @@ def _classify(score: float, vix: float | None) -> str:
 def _regime_actions(regime: str) -> list[str]:
     actions_map = {
         "risk_on": [
-            "Prioritize high-beta tech — long setups in NVDA, ASTS, IONQ",
-            "Enable micro-cap momentum scanners",
-            "Day trade long bias with normal stop-losses",
-            "Watch for CoWoS/packaging breakouts: AMKR, ASX",
+            "High-beta tech leads: NVDA, ASTS, IONQ",
+            "Long momentum setups have the wind behind them",
+            "Usual stop distances apply",
+            "Watch chip packaging for breakouts: AMKR, ASX",
         ],
         "defensive": [
-            "Flag capital rotation out of NVDA/AMD",
-            "Auto-route focus to infrastructure value: VRT, CEG, ETN",
-            "Monitor energy utilities for new 52-week highs (VST, NEE)",
-            "Reduce position size in speculative names",
+            "Watch for money leaving NVDA and AMD",
+            "Infrastructure tends to hold up better: VRT, CEG, ETN",
+            "Check utilities for new highs: VST, NEE",
+            "Use smaller size in speculative names",
         ],
         "risk_off": [
-            "TIGHTEN stop-losses on all open day trades immediately",
-            "HALT all automated long-bias scanners",
-            "Generate DCA buy alerts on discounted mega-caps: NVDA, AMD, MSFT",
-            "Monitor VIX for mean-reversion signal below 20",
-            "Shift capital to short-duration Treasuries or cash equivalents",
+            "Tighten stops on open day trades",
+            "Skip new long momentum trades",
+            "List quality names to buy lower: NVDA, AMD, MSFT",
+            "Watch for the VIX to fall back under 20",
         ],
     }
     return actions_map.get(regime, [])

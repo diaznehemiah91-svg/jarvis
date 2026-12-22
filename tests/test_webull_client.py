@@ -24,6 +24,7 @@ class Base(unittest.TestCase):
         init_trading_db(store.DB_PATH)
         wb._cache.clear()
         wb._etf_seen.clear()
+        wb._unknown.clear()
         wb._state.update(error=None, error_at=0.0, quote_at=0.0, ok_at=0.0, token_needed=None)
         wb._token.update(value="", status="", loaded=False, checked=0.0, created=0.0)
 
@@ -99,7 +100,7 @@ class QuoteTest(Base):
         self.keys()
         seen = []
 
-        def fake(method, path, query=None, body=None, timeout=10):
+        def fake(method, path, query=None, body=None, timeout=10, rejected=None):
             seen.append(query["category"])
             return [dict(self.ROW, symbol=s) for s in query["symbols"].split(",")
                     if (s == "NEWF") == (query["category"] == "US_ETF")]
@@ -108,6 +109,31 @@ class QuoteTest(Base):
             wb.get_snapshots(["ZZZ", "NEWF"])
         self.assertEqual(set(out), {"ZZZ", "NEWF"})
         self.assertEqual(seen, ["US_STOCK", "US_ETF", "US_STOCK", "US_ETF"])
+
+    def test_one_unknown_symbol_does_not_sink_the_batch(self):
+        self.keys()
+        wb._state["token_needed"] = False
+        asked = []
+
+        def http(method, path, query=None, body=None, timeout=10):
+            syms = query["symbols"].split(",")
+            asked.append(syms)
+            bad = [s for s in syms if s in ("GONE", "TYPO")]
+            if bad:
+                return 417, {"error_code": "INVALID_SYMBOL",
+                             "message": f"The symbols does not exist in the category. [{', '.join(bad)}]."}
+            return 200, [dict(self.ROW, symbol=s) for s in syms]
+        with patch.object(wb, "_http", side_effect=http):
+            out = wb.get_snapshots(["ZZZ", "GONE", "BRK.B", "TYPO"])
+            wb.get_snapshots(["ZZZ", "GONE"])
+        self.assertEqual(set(out), {"ZZZ", "BRK.B"})
+        self.assertEqual(asked[0], ["ZZZ", "GONE", "BRK B", "TYPO"])
+        self.assertEqual(asked[-1], ["ZZZ"])
+        self.assertIsNone(wb.status()["last_error"])
+
+    def test_premarket_volume_is_not_mixed_with_last_session(self):
+        self.assertIsNone(wb._parse_quote(dict(self.ROW, trade_status="PRE"))["v"])
+        self.assertEqual(wb._parse_quote(dict(self.ROW, trade_status="RTH"))["v"], 1000.0)
 
     def test_having_keys_is_not_live(self):
         self.keys()
