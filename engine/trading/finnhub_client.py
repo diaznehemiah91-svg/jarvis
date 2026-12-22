@@ -109,10 +109,10 @@ def set_key(key: str) -> dict:
             st["valid"] = bool(ok)
             if r.status_code == 401 or r.status_code == 403:
                 st["valid"] = False
-                st["message"] = "Key rejected by Finnhub (401/403)."
-        except Exception as e:
+                st["message"] = "Finnhub refused this key. Copy it again from finnhub.io."
+        except Exception:
             st["valid"] = None
-            st["message"] = f"Could not validate key: {e}"
+            st["message"] = "Could not reach Finnhub to check the key. It is saved."
     return st
 
 
@@ -205,7 +205,7 @@ def _get(path: str, params: dict, ttl: int, cached_only: bool = False):
         _cache_set(cache_key, data)
         return data
     except Exception as e:
-        print(f"[finnhub] {path} error: {e}")
+        print(f"[finnhub] {path} failed: {type(e).__name__}")      # the message would contain the key
         return None
 
 

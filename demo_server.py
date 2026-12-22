@@ -72,6 +72,24 @@ def _only_this_machine():
             abort(415)
 
 
+# Headlines and chat messages are escaped where they are drawn. This is the second
+# lock: scripts run only from here and from TradingView, for its chart.
+_POLICY = "; ".join((
+    "default-src 'self'", "script-src 'self' https://s3.tradingview.com", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "frame-src https://*.tradingview.com https://*.tradingview-widget.com",
+    "object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+))
+
+
+@app.after_request
+def _guard_pages(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"          # no other site may frame these pages
+    if flask_req.path.startswith(("/command", "/widget")):
+        response.headers["Content-Security-Policy"] = _POLICY
+    return response
+
+
 # ── Serve static files ────────────────────────────────────────────────────────
 @app.route('/')
 def index():
@@ -156,7 +174,7 @@ def api_handler(name):
         return jsonify({"result": handler(*(args if isinstance(args, list) else []))})
     except Exception as e:
         traceback.print_exc()
-        return jsonify({"result": None, "error": f"{type(e).__name__}: {e}"}), 500
+        return jsonify({"result": None, "error": type(e).__name__}), 500
 
 # ── API handlers ──────────────────────────────────────────────────────────────
 

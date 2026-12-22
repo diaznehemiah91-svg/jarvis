@@ -325,13 +325,13 @@ def set_x_token(token: str) -> dict:
                 st["message"] = "Token accepted (currently rate-limited)."
             elif r.status_code in (401, 403):
                 st["valid"] = False
-                st["message"] = "X token rejected (401/403). Verify the bearer token has v2 read access."
+                st["message"] = f"X refused the token ({r.status_code}). Copy it again, or check that your plan may read posts."
             else:
                 st["valid"] = None
                 st["message"] = f"Unexpected response from X ({r.status_code})."
-        except Exception as e:
+        except Exception:
             st["valid"] = None
-            st["message"] = f"Could not validate token: {e}"
+            st["message"] = "Could not reach X to check the token. It is saved."
     return st
 
 

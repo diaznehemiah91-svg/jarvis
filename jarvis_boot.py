@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 
@@ -39,22 +40,47 @@ def find_chrome() -> str | None:
     return None
 
 
+def tell(message: str) -> None:
+    """Say it where it will be seen. start_jarvis.bat runs without a console."""
+    print(f"[central] {message}")
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "LA CENTRAL SRT", 0x40)
+
+
+def who_answers() -> str:
+    """'ours' when the app is already running, 'other' for anything else on the port, '' for nothing."""
+    ask = urllib.request.Request(f"http://localhost:{PORT}/api/getMarketClock", data=b"[]", headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(ask, timeout=3) as reply:
+            return "ours" if b"next_session" in reply.read() else "other"
+    except urllib.error.HTTPError:
+        return "other"
+    except (OSError, ValueError):
+        return ""
+
+
+_problem = [""]
+
+
 def start_server() -> None:
-    """Run the Flask web backend (blocks)."""
-    # Import here so the module loads in this process/thread
-    from demo_server import app, start_engine
-    start_engine()
-    app.run(host=HOST, port=PORT, debug=False, use_reloader=False, threaded=True)
+    """Run the web server. Returns only when it could not start."""
+    try:
+        from demo_server import app, start_engine
+        start_engine()
+        app.run(host=HOST, port=PORT, debug=False, use_reloader=False, threaded=True)
+    except ImportError as e:
+        _problem[0] = f"The Python package '{e.name}' is missing. Open a terminal and run:  pip install flask requests"
+    except (Exception, SystemExit) as e:
+        _problem[0] = f"The server could not start ({type(e).__name__}: {e})."
 
 
 def wait_for_server(timeout: float = 25.0) -> bool:
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            urllib.request.urlopen(URL, timeout=1.5)
+    while time.time() < deadline and not _problem[0]:
+        if who_answers() == "ours":
             return True
-        except Exception:
-            time.sleep(0.4)
+        time.sleep(0.4)
     return False
 
 
@@ -75,16 +101,23 @@ def open_app_window() -> None:
 
 
 def main() -> None:
-    print("=" * 52)
-    print("  LA CENTRAL SRT is starting")
-    print("=" * 52)
+    there = who_answers()
+    if there == "ours":
+        print("[central] already running, opening the window")
+        open_app_window()
+        return
+    if there:
+        tell(f"Another program is using port {PORT}, most likely an older copy of this app that is still running. "
+             "Restart the computer, or end pythonw.exe in Task Manager. Then start LA CENTRAL SRT again.")
+        return
 
-    server_thread = threading.Thread(target=start_server, daemon=True)
-    server_thread.start()
-
-    print(f"[central] starting the server on {URL}")
+    print(f"[central] LA CENTRAL SRT is starting on {URL}")
+    threading.Thread(target=start_server, daemon=True).start()
     if wait_for_server():
         print(f"[central] ready at {BOOT_URL}")
+    elif _problem[0]:
+        tell(_problem[0])
+        return
     else:
         print("[central] the server is slow to answer; opening the window anyway")
     open_app_window()

@@ -165,11 +165,15 @@ class AgentTest(Base):
         def off(_):
             raise agent._Off("Add a key.")
         jobs = [("a", "A", boom), ("b", "B", down), ("c", "C", off), ("d", "D", lambda _: [head("Apple rises")]), ("e", "E", lambda _: [])]
-        with patch.object(agent, "_sources", return_value=jobs), patch("builtins.print"):
+        with patch.object(agent, "_sources", side_effect=lambda quick: jobs), patch("builtins.print"):
             rows, report = agent._collect([])
         self.assertEqual(len(rows), 1)
         self.assertEqual([r["state"] for r in report], ["error", "error", "off", "ok", "empty"])
         self.assertEqual(report[1]["message"], "Feed answered 500.")
+
+    def test_a_first_start_asks_the_fast_sources_only(self):
+        quick, full = ({s[0] for s in agent._sources(q)} for q in (True, False))
+        self.assertEqual(full - quick, {"webull", "finnhub", "x"})
 
     def test_all_sources_down_is_an_error(self):
         state = self.build(sources=[{"id": "a", "name": "A", "state": "error", "count": 0, "message": "x"}])

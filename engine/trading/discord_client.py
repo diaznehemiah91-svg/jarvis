@@ -877,13 +877,19 @@ def _tick(now: float) -> None:
         _poll(token, now)
 
 
+def _python() -> str:
+    """pythonw has no standard streams, and the bot listens on one. python.exe runs it, without a window."""
+    plain = os.path.join(os.path.dirname(sys.executable), "python.exe")
+    return plain if sys.executable.lower().endswith("pythonw.exe") and os.path.exists(plain) else sys.executable
+
+
 def _start_bot(token: str, now: float) -> None:
     # The token is not passed along: command lines are visible to every program on the machine.
     quiet = None if sys.stdout else subprocess.DEVNULL       # there is no console under pythonw
     _sup.update(token=token, started=now)
     try:
         _sup["proc"] = subprocess.Popen(
-            [sys.executable, BOT_SCRIPT, "--child"], stdin=subprocess.PIPE, stdout=quiet, stderr=quiet,
+            [_python(), BOT_SCRIPT, "--child"], stdin=subprocess.PIPE, stdout=quiet, stderr=quiet,
             cwd=os.path.dirname(os.path.abspath(store.DB_PATH)), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         print(f"[discord] could not start the bot: {type(e).__name__}")

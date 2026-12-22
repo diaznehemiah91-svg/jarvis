@@ -241,7 +241,7 @@ function initClicks() {
   $('pfAccount').addEventListener('change', async (e) => { const p = await call('setWebullAccount', e.target.value); if (p) { State.portfolio = p; renderPortfolio(); } });
   $('widgetBtn').addEventListener('click', (e) => {
     e.preventDefault();
-    window.open('/widget/index.html', 'central-widget', 'popup,width=400,height=680');
+    window.open('/widget/index.html', 'la-central-widget', 'popup,width=380,height=640');
   });
   onChips('ideaTabs', 'side', (v) => { State.side = v; ideaAt = -1; renderIdeas(); });
   onChips('optTabs', 'dir', (v) => { State.dir = v; renderOptions(); });

@@ -22,7 +22,7 @@ from engine.trading import news_aggregator as news
 from engine.trading import webull_client as webull
 
 HOUR = 3600
-FIRST_PASS_AFTER, ASK_AGAIN_AFTER = 4, 30          # seconds
+FIRST_PASS_AFTER, FULL_PASS_AFTER, ASK_AGAIN_AFTER = 2, 5, 30       # seconds
 SOURCE_DEADLINE = 75                               # seconds one pass waits for its sources
 
 POOL_HOURS, POOL_SIZE, SHOWN = 48, 600, 60
@@ -135,16 +135,17 @@ def _x(_talked) -> list[dict]:
     return [p for p in news.fetch_x() if lexicon.tickers_in(p["headline"], ()) or lexicon.headline_score(p["headline"])[1]]
 
 
-def _sources() -> list[tuple]:
+def _sources(quick: bool = False) -> list[tuple]:
+    """[(id, name, fetch)]. The quick set needs one request each, so a first start has something to show in seconds."""
     feeds = [("rss:" + re.sub(r"\W+", "-", name.lower()), name, lambda _t, a=(name, url): news.fetch_rss(*a))
              for name, url in config.RSS_FEEDS]
-    return [("webull", "Webull", _webull), ("finnhub", "Finnhub", _finnhub), *feeds,
-            ("yahoo", "Yahoo Finance", _yahoo), ("x", "X", _x)]
+    feeds.append(("yahoo", "Yahoo Finance", _yahoo))
+    return feeds if quick else [("webull", "Webull", _webull), ("finnhub", "Finnhub", _finnhub), *feeds, ("x", "X", _x)]
 
 
-def _collect(talked: list[str]) -> tuple[list[dict], list[dict]]:
+def _collect(talked: list[str], quick: bool = False) -> tuple[list[dict], list[dict]]:
     """Ask every source at once. One that fails or hangs is reported and never stops the others."""
-    jobs = _sources()
+    jobs = _sources(quick)
     results: dict = {}
 
     def ask(sid, fn):
@@ -518,9 +519,9 @@ def _talked_about() -> list[str]:
     return [t for t, _ in counts.most_common(8)]
 
 
-def _pass() -> None:
+def _pass(quick: bool = False) -> None:
     global _state
-    rows, sources = _collect(_talked_about())
+    rows, sources = _collect(_talked_about(), quick)
     state = build(rows, sources, time.time())
     _turn["n"] += 1
     try:
@@ -545,15 +546,17 @@ def _loop() -> None:
     while True:
         _wake.clear()
         _clock["running"] = True
+        quick = _state["generated_at"] is None
         try:
-            _pass()
+            _pass(quick)
         except Exception as e:
             print(f"[central] pass failed: {type(e).__name__}: {e}")
             with _lock:
                 _state.update(status=_state["status"] if _state["generated_at"] else "error",
                               message="The last pass stopped early. The next one starts by itself.")
-        _clock.update(running=False, next_at=time.time() + config.CENTRAL_INTERVAL_MIN * 60)
-        _wake.wait(config.CENTRAL_INTERVAL_MIN * 60)
+        pause = FULL_PASS_AFTER if quick and _state["generated_at"] else config.CENTRAL_INTERVAL_MIN * 60
+        _clock.update(running=False, next_at=time.time() + pause)
+        _wake.wait(pause)
 
 
 # ── What the rest of the app uses ─────────────────────────────────────────────

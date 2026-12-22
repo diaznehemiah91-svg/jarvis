@@ -199,6 +199,25 @@ class ServerGuardTest(unittest.TestCase):
         r = self.client.get("/command/", base_url="http://evil.example:8765")
         self.assertEqual(r.status_code, 403)
 
+    def test_pages_only_run_their_own_scripts_and_cannot_be_framed(self):
+        for page in ("/command/", "/widget/"):
+            headers = self.client.get(page, base_url="http://localhost:8765").headers
+            self.assertIn("script-src 'self' https://s3.tradingview.com;", headers["Content-Security-Policy"])
+            self.assertEqual(headers["X-Frame-Options"], "SAMEORIGIN")
+
+    def test_every_endpoint_answers_without_keys_or_network(self):
+        import requests
+
+        import demo_server
+        with patch.object(requests, "get", side_effect=requests.ConnectionError), \
+             patch.object(requests, "request", side_effect=requests.ConnectionError), \
+             patch.object(demo_server, "start_background_refresh"), patch("engine.trading.market_data.start_background_refresh"), \
+             patch("builtins.print"):
+            for name in demo_server.HANDLERS:
+                r = self.client.post(f"/api/{name}", json=[], base_url="http://localhost:8765")
+                self.assertEqual(r.status_code, 200, f"{name}: {r.data[:200]}")
+                json.loads(json.loads(r.data)["result"])
+
     def test_errors_are_reported_as_errors(self):
         r = self.client.post("/api/nope", json=[], base_url="http://localhost:8765")
         self.assertEqual(r.status_code, 404)
