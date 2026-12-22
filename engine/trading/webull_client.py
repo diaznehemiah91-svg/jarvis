@@ -528,6 +528,11 @@ def _parse_news(n: dict) -> dict | None:
     }
 
 
+def failed_since(ts: float) -> str:
+    """What went wrong after a moment in time, or ''. An empty answer alone does not say."""
+    return _state["error"] if _state["error"] and _state["error_at"] >= ts else ""
+
+
 def get_stock_news(symbol: str) -> list[dict]:
     symbol = symbol.upper()
     cat = "US_ETF" if symbol in ETFS or symbol in _etf_seen else "US_STOCK"

@@ -1,24 +1,13 @@
 """
-Sentiment engine — ingests Reddit and news headlines, scores them with VADER
-(and optionally FinBERT), tracks mention acceleration, and persists results.
-
-Pipeline:
-  [Reddit PRAW / mock] → VADER/FinBERT → score → SQLite
-  [News RSS / Alpha Vantage] → VADER/FinBERT → score → SQLite
+Per-ticker sentiment for the regime and the idea ranking: company headlines from
+Finnhub or Alpha Vantage, and Reddit posts, scored with lexicon.py and stored in
+SQLite with their mention counts.
 """
 import json
-import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
 from typing import Optional
-
-# VADER sentiment (lightweight, no GPU)
-try:
-    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-    VADER_AVAILABLE = True
-except ImportError:
-    VADER_AVAILABLE = False
 
 # Reddit via PRAW (optional)
 try:
@@ -34,6 +23,7 @@ try:
 except ImportError:
     REQUESTS_AVAILABLE = False
 
+from engine.trading import lexicon
 from engine.trading.market_data import live_source_configured
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP
 
@@ -104,26 +94,19 @@ def _log_mention(ticker: str, source: str, count: int,
 
 # ── Scoring primitives ────────────────────────────────────────────────────────
 
-def _vader_score(text: str) -> float:
-    """Return compound VADER score in [-1, +1]."""
-    if not VADER_AVAILABLE or not text:
-        return 0.0
-    analyzer = SentimentIntensityAnalyzer()
-    return analyzer.polarity_scores(text)["compound"]
+def _score_headlines(items: list[tuple[str, str]]) -> float:
+    """Mean score of (title, summary) pairs."""
+    return sum(lexicon.headline_score(*x)[0] for x in items) / len(items) if items else 0.0
 
 
-def _score_texts(texts: list[str]) -> float:
-    """Average compound score for a list of text snippets."""
-    if not texts:
-        return 0.0
-    scores = [_vader_score(t) for t in texts]
-    return sum(scores) / len(scores)
+def _score_posts(texts: list[str]) -> float:
+    """Posts without a market opinion are left out, not counted as neutral."""
+    scores = [s for s in map(lexicon.room_score, texts) if s is not None]
+    return sum(scores) / len(scores) if scores else 0.0
 
 
 def _extract_tickers(text: str, watchlist: list[str]) -> list[str]:
-    """Find any watchlist tickers mentioned in text."""
-    text_upper = text.upper()
-    return [t for t in watchlist if re.search(r'\b' + t + r'\b', text_upper)]
+    return [t for t in lexicon.tickers_in(text, watchlist) if t in watchlist]
 
 
 # ── Reddit ingestion ──────────────────────────────────────────────────────────
@@ -175,7 +158,7 @@ def score_reddit(
     for ticker, texts in ticker_texts.items():
         if not texts:
             continue
-        score = _score_texts(texts)
+        score = _score_posts(texts)
         count = len(texts)
         accel = _log_mention(ticker, source, count, window_start, window_end)
         _save_score(ticker, "ticker", source, score, count, accel)
@@ -221,7 +204,7 @@ NEWS_SOURCES = [
 
 def score_news(alpha_vantage_key: str = "") -> dict:
     """
-    Fetch news headlines for each ticker, score via VADER.
+    Fetch news headlines for each ticker and score them.
 
     Source priority:
       1. Finnhub /company-news (free tier) — real headlines
@@ -251,18 +234,14 @@ def score_news(alpha_vantage_key: str = "") -> dict:
 
 
 def _score_finnhub_news(watchlist: list[str], finnhub) -> dict:
-    """Score real company-news headlines from Finnhub via VADER."""
+    """Score real company-news headlines from Finnhub."""
     results = {}
     for ticker in watchlist:
         articles = finnhub.get_company_news(ticker, days=7)
         if not articles:
             continue
-        headlines = [
-            (a.get("headline", "") + " " + a.get("summary", ""))
-            for a in articles[:25]
-        ]
-        score = _score_texts(headlines)
-        results[ticker] = {"score": round(score, 4), "article_count": len(headlines)}
+        headlines = [(a.get("headline") or "", a.get("summary") or "") for a in articles[:25]]
+        results[ticker] = {"score": round(_score_headlines(headlines), 4), "article_count": len(headlines)}
     return results
 
 
@@ -279,10 +258,8 @@ def _score_alpha_vantage_news(watchlist: list[str], api_key: str) -> dict:
             }, timeout=10)
             data = resp.json()
             feed = data.get("feed", [])
-            headlines = [item.get("title", "") + " " + item.get("summary", "")
-                         for item in feed]
-            score = _score_texts(headlines)
-            results[ticker] = {"score": round(score, 4), "article_count": len(headlines)}
+            headlines = [(item.get("title") or "", item.get("summary") or "") for item in feed]
+            results[ticker] = {"score": round(_score_headlines(headlines), 4), "article_count": len(headlines)}
             time.sleep(0.5)  # respect rate limits
         except Exception as e:
             print(f"[news] Alpha Vantage error for {ticker}: {e}")

@@ -85,8 +85,8 @@ const KEYS = {
   },
   anthropic: {
     title: 'Claude',
-    gives: 'Lets Claude write the read on the Central screen. It costs about two cents an hour while the app runs, and works without it.',
-    steps: [`Create an API key in the ${link('https://platform.claude.com/settings/keys', 'Claude Console')}. The headlines and recent Discord messages, without names, are sent to Anthropic.`],
+    gives: 'Lets Claude write the read on the Central screen. A call costs two or three cents, at most 12 a day. The read works without it.',
+    steps: [`Create an API key in the ${link('https://platform.claude.com/settings/keys', 'Claude Console')}, then run pip install anthropic. The headlines and recent Discord messages, without names, are sent to Anthropic.`],
     fields: [{ id: 'key', label: 'API key', secret: true }],
     save: (v) => call('setApiKey', 'anthropic', v.key),
     clear: () => call('setApiKey', 'anthropic', ''),

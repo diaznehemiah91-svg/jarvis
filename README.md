@@ -16,7 +16,7 @@ It is research software, not financial advice.
 You need Python 3.10 or newer and Chrome or Edge.
 
 ```bash
-pip install flask requests vaderSentiment
+pip install flask requests
 python jarvis_boot.py
 ```
 
@@ -39,7 +39,7 @@ Open **Keys** in the top bar. Everything you paste there is stored in `jarvis.db
 
 Without a price feed, the Overview, Sectors, Ideas, Options and Flow screens show made-up figures and say so. The news and Discord scores never use made-up data.
 
-You can use environment variables instead: `FINNHUB_API_KEY`, `WEBULL_APP_KEY`, `WEBULL_APP_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_POST_CHANNEL_ID`, `DISCORD_WEBHOOK_URL`, `ELEVENLABS_API_KEY`, `X_BEARER_TOKEN`, `ANTHROPIC_API_KEY`. Never write a key into a file in this folder: the repository is public.
+You can use environment variables instead: `FINNHUB_API_KEY`, `WEBULL_APP_KEY`, `WEBULL_APP_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_POST_CHANNEL_ID`, `DISCORD_WEBHOOK_URL`, `ELEVENLABS_API_KEY`, `X_BEARER_TOKEN`, `CENTRAL_ANTHROPIC_KEY`. Never write a key into a file in this folder: the repository is public.
 
 ## Set up the Discord bot
 
