@@ -27,7 +27,7 @@ try:
 except ImportError:
     YF_AVAILABLE = False
 
-from engine.trading import clock
+from engine.trading import clock, store
 from engine.trading import finnhub_client as finnhub
 from engine.trading import webull_client as webull
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP, get_sector_for_ticker
@@ -46,6 +46,7 @@ def _con() -> sqlite3.Connection:
 # Latest quote per symbol for the tape, the widget and the bot:
 # {SYMBOL: {price, chg_pct, prev_close, ext, ts, source, at}}
 _board: dict = {}
+K_BOARD = "central:board"      # a copy of the quotes for the Discord bot, which is its own process
 
 
 def post_to_board(symbol: str, q: dict, source: str) -> None:
@@ -509,6 +510,8 @@ def _refresh_loop(pause: float) -> None:
     while True:
         try:
             refresh_all_tickers(days=30)
+            if _board:
+                store.cache_set(K_BOARD, dict(_board))
         except Exception as e:
             print(f"[refresh] sweep failed: {e}")
         _refresh_wake.wait(pause)
