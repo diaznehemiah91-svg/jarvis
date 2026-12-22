@@ -572,6 +572,12 @@ def start() -> None:
         _thread.start()
 
 
+def compared() -> list[str]:
+    """Tickers worth a quote because the room or several headlines are about them."""
+    with _lock:
+        return [t["ticker"] for t in _state["tickers"] if t["mentions"] or t["news_n"] > 1][:15]
+
+
 def request_pass() -> dict:
     """Run a pass soon, at most one every 30 seconds, and return the current state at once."""
     now = time.time()

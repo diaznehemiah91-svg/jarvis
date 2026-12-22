@@ -139,7 +139,7 @@ def _pull_from_finnhub(ticker: str) -> None:
     """Fetch a real-time quote and upsert it as today's market_data row.
 
     EMA is recomputed across the accumulated daily snapshots so the trend
-    signal sharpens over time as JARVIS runs each day.
+    signal sharpens over time as the app runs each day.
     """
     q = finnhub.get_quote(ticker)
     if q:
@@ -458,8 +458,8 @@ def get_sector_snapshot(sector_key: str) -> dict:
 
 def refresh_all_tickers(days: int = 30) -> dict:
     """Refresh your watchlist first, then every tracked ticker. Returns a summary."""
-    from engine.trading import watchlist
-    tickers = list(dict.fromkeys(watchlist.active_symbols() + get_all_tickers() + ["SPY"]))
+    from engine.trading import central_agent, watchlist
+    tickers = list(dict.fromkeys(watchlist.active_symbols() + get_all_tickers() + ["SPY", "QQQ"] + central_agent.compared()))
     ok, failed = [], []
     # One batched Webull call refreshes most tickers at once; anything it misses
     # falls through to the per-ticker Finnhub/yfinance path below.

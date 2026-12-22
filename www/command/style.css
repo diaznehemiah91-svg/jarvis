@@ -157,6 +157,8 @@ kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 3px; color
 .pair-px { text-align: right; }
 .pair em { color: var(--ink-3); font-style: normal; font-size: var(--t-xs); font-stretch: var(--tight); line-height: 1.15; }
 .pair em.hot { color: var(--gold); }
+.pairs-note { padding: 14px 8px 6px; color: var(--ink-3); font-size: var(--t-xs); }
+.unsure .split-gap { display: none; }
 .pair .split-mark { box-shadow: 0 0 0 2px var(--void); }
 
 .stories, .msgs, .alerts, .flow, .ledger, .plan { list-style: none; margin: 0; padding: 0; }
@@ -182,7 +184,8 @@ kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 3px; color
 .globe-tools { top: 46px; gap: 6px; }
 .globe-tools .btn { min-height: 32px; width: 34px; background: rgba(0, 0, 0, .55); }
 .globe-tools .chip { background-color: rgba(0, 0, 0, .55); }
-.venues { bottom: 0; gap: 2px 6px; padding: 34px 0 12px; background: linear-gradient(transparent, rgba(0, 0, 0, .82) 42%, #000); }
+.venues { bottom: 0; gap: 2px 6px; padding: 34px 0 12px; }
+.venues::before { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(transparent, rgba(0, 0, 0, .84) 46%, #000); -webkit-mask-image: linear-gradient(90deg, transparent, #000 14% 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14% 86%, transparent); }
 .venue { display: grid; grid-template: auto auto / auto auto; column-gap: 8px; padding: 5px 10px; border: 0; border-radius: var(--r); background: none; text-align: left; font-size: var(--t-xs); line-height: 1.35; color: var(--ink-3); }
 .venue:hover { background: rgba(255, 196, 107, .09); }
 .venue span { font-weight: 600; }

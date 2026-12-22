@@ -7,7 +7,7 @@ function globeSpot() {
   if (State.view === 'central') {
     const wide = window.innerWidth >= 1100;
     const side = wide ? Math.min(400, Math.max(320, window.innerWidth * 0.25)) : 0;
-    return { el: $('hub'), hall: true, wheel: true, inset: { left: side, right: side, top: wide ? 48 : 0, bottom: wide ? 72 : 0 } };
+    return { el: $('hub'), hall: true, wheel: wide, inset: { left: side, right: side, top: wide ? 48 : 0, bottom: wide ? 72 : 0 } };
   }
   if (State.view === 'overview') return { el: $('ovGlobe'), hall: false, wheel: false, inset: { left: 0, right: 0, top: 0, bottom: 0 } };
   if (State.view === 'sectors') return { el: $('sectorGlobe'), hall: false, wheel: false, inset: { left: 0, right: 0, top: 0, bottom: 0 } };
@@ -124,7 +124,7 @@ function marketSplitHtml(s) {
   const status = s.running ? 'Reading now' : s.generated_at
     ? `Read ${age === 'now' ? 'just now' : age + ' ago'}${s.next_at ? `, next in ${until(s.next_at) || '1m'}` : ''}` : 'Starting';
   if (!s.generated_at && s.status !== 'error') {
-    return empty('Reading the news', 'The agent is collecting headlines for the first time. This takes about a minute.');
+    return empty('Reading the news', 'The agent is collecting headlines for the first time. This takes a few seconds.');
   }
   const roomNote = r.connected
     ? `${plural(r.n || 0, 'opinion')} from ${plural(r.authors || 0, 'person', 'people')}`
@@ -134,7 +134,7 @@ function marketSplitHtml(s) {
       <div><span class="who"><i class="key news"></i>News</span><strong class="big ${tone(n.score)}">${score(n.score)}</strong><small>${plural(n.n || 0, 'headline')}</small></div>
       <div class="end"><span class="who">Discord<i class="key room"></i></span><strong class="big ${tone(r.score)}">${score(r.score)}</strong><small>${esc(roomNote)}</small></div>
     </div>
-    ${split({ news: n.score, room: r.score })}
+    <div${s.compare?.state === 'not_enough' ? ' class="unsure"' : ''}>${split({ news: n.score, room: r.score })}</div>
     ${s.compare?.text ? `<p class="verdict">${esc(s.compare.text)}</p>` : ''}
     <figure class="history" id="history" aria-label="News and Discord scores over the last three days"></figure>
     ${s.read?.text && s.read.text !== s.compare?.text ? `<p class="read">${esc(s.read.text)}</p>` : ''}
@@ -147,9 +147,11 @@ function marketSplitHtml(s) {
 function tickerSplitsHtml(s) {
   const rows = (s.tickers || []).filter((t) => has(t.news) || has(t.room)).slice(0, 14);
   if (!rows.length) return empty('No tickers yet', 'Tickers appear here once headlines or messages mention them.');
-  const word = { opposite: 'Opposite', room_hotter: 'Discord more bullish', news_hotter: 'News more bullish', agree: 'Agree', not_enough: s.room?.connected ? 'Too little data' : '' };
-  return `<div class="pairs">${rows.map((t) => `
-    <button class="pair" type="button" data-ticker="${esc(t.ticker)}" title="News ${score(t.news)} from ${plural(t.news_n, 'headline')}, Discord ${score(t.room)} from ${plural(t.room_n, 'opinion')}">
+  const word = { opposite: 'Opposite', room_hotter: 'Discord more bullish', news_hotter: 'News more bullish', agree: 'Agree' };
+  // Rows that can be compared come first. One line then speaks for all the others.
+  const first = rows.findIndex((t) => t.state === 'not_enough');
+  return `<div class="pairs">${rows.map((t, i) => `${s.room?.connected && i === first ? '<p class="pairs-note">Not enough on both sides to compare yet</p>' : ''}
+    <button class="pair${t.state === 'not_enough' ? ' unsure' : ''}" type="button" data-ticker="${esc(t.ticker)}" title="News ${score(t.news)} from ${plural(t.news_n, 'headline')}, Discord ${score(t.room)} from ${plural(t.room_n, 'opinion')}">
       <b>${esc(t.ticker)}</b>${split({ news: t.news, room: t.room, small: true })}
       <span class="pair-px ${tone(t.chg_pct, 0.005)}">${has(t.chg_pct) ? pct(t.chg_pct) : ''}</span>
       <em class="${t.state === 'opposite' ? 'hot' : ''}">${word[t.state] || ''}</em>

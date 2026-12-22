@@ -57,8 +57,8 @@ function drawerHtml(t, a, ripple, news) {
 
     <section class="block">
       <h3 class="rule">News and Discord</h3>
-      ${c ? `${split({ news: c.news, room: c.room })}
-        <p>News ${signed(c.news)} from ${plural(c.news_n, 'headline')}. Discord ${signed(c.room)} from ${plural(c.room_n, 'opinion')}${c.authors ? ` by ${plural(c.authors, 'person', 'people')}` : ''}.</p>`
+      ${c ? `<div${c.state === 'not_enough' ? ' class="unsure"' : ''}>${split({ news: c.news, room: c.room })}</div>
+        <p>News ${signed(c.news)} from ${plural(c.news_n, 'headline')}. Discord ${signed(c.room)} from ${plural(c.room_n, 'opinion')}${c.authors ? ` by ${plural(c.authors, 'person', 'people')}` : ''}.${c.state === 'not_enough' ? ' Not enough on both sides to compare yet.' : ''}</p>`
       : `<p class="dim">Neither the headlines nor your Discord mention ${esc(t)} in the last day.</p>`}
     </section>
 

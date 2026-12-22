@@ -134,7 +134,7 @@ function initVoice() {
     else hide = setTimeout(() => { $('voice').hidden = true; }, 700);
     $('voice').dataset.state = v.state;
     $('talkBtn').setAttribute('aria-pressed', String(v.state === 'listening'));
-    if (v.state === 'blocked') $('voiceText').textContent = 'Click anywhere to turn on sound.';
+    if (v.state === 'blocked') { $('voiceText').textContent = 'Click anywhere to turn on sound.'; hide = setTimeout(() => { $('voice').hidden = true; }, 5000); }
     else if (v.state === 'error') { $('voiceText').textContent = v.message || 'The voice stopped.'; hide = setTimeout(() => { $('voice').hidden = true; }, 4000); }
     else if (v.state === 'listening') $('voiceText').textContent = v.text || 'Listening';
     else if (v.text) $('voiceText').textContent = v.text;

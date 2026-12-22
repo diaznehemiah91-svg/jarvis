@@ -93,9 +93,11 @@
   // Browsers keep a page silent until someone has clicked or typed in it.
   const allowed = () => (w.navigator.userActivation ? w.navigator.userActivation.hasBeenActive : !audio || audio.state === 'running');
 
-  let waiting = null;
+  let waiting = null, tired = 0;
   function block(job) {
     waiting = { ...job, at: Date.now() };              // only the newest line is worth keeping
+    clearTimeout(tired);
+    tired = setTimeout(() => { if (now.state === 'blocked') stop(); }, FRESH);
     emit({ state: 'blocked', engine: null, text: job.text, level: null, message: 'Click anywhere to turn on sound.' });
   }
   function unlock() {
