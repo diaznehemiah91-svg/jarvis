@@ -3,7 +3,7 @@
 A market command center that runs on your own computer. It reads the news, reads your Discord trading room, scores both, and shows where they agree and where they split. *La central* is Spanish for the exchange: the place every line runs into.
 
 - **Central screen:** a live 3D globe with day and night, open exchanges and the companies you follow, next to the news vs Discord score, the headlines and your room.
-- **An agent that never stops:** every 10 minutes it collects headlines, works out which tickers they are about and how bullish or bearish they are, does the same for your Discord messages, and writes a short read.
+- **Its own agent:** every 10 minutes while the app is open, it collects headlines, works out which tickers they are about and how bullish or bearish they are, does the same for your Discord messages, and writes a short read.
 - **A Discord bot:** streams the channels you choose into the dashboard, answers slash commands, and posts what you type.
 - **A widget:** a small window that floats above every other program.
 - **A voice:** ElevenLabs reads your briefings, or your browser's own voice if you have no key.
@@ -60,9 +60,11 @@ Open it from the top bar or at <http://localhost:8765/widget/>. **Float** keeps 
 ## How the scores work
 
 - Scores run from −100 (bearish) to +100 (bullish) and come from the words used: "beats" and "raises outlook" push up, "misses" and "probe" push down. In Discord, "calls", "long" and "over 772" push up, "puts" and "stopped out" push down.
-- Newer items count more. One ticker, one outlet or one loud member cannot decide the result.
+- Newer items count more. One ticker or one loud member cannot decide the result.
 - With little evidence the score is pulled toward zero, and below a minimum the two sides are not compared at all.
 - Point at a headline's score to see which words drove it.
+
+On 4,767 labelled financial headlines it had not seen ([SEntFiN](https://github.com/pyRis/SEntFiN), mostly from the Indian press), it called a direction on 77% of the clear ones and was right 95% of the time. The Discord scoring has only been checked against hand-written examples, because no public set of labelled trading-room messages was available.
 
 Word scoring misses irony and context. Treat a wide split as a reason to look, not a signal to trade.
 
@@ -83,7 +85,8 @@ python -m unittest discover -s tests
 | `engine/trading/discord_client.py`, `central_bot.py` | Discord, both directions |
 | `engine/trading/webull_client.py` | Webull OpenAPI, read only |
 | `engine/trading/voice_client.py` | ElevenLabs, with an on-disk cache and a daily limit |
-| `www/command`, `www/widget`, `www/shared` | The dashboard, the widget and what they share |
+| `www/command`, `www/widget` | The dashboard and the widget |
+| `www/shared` | What both use: the globe, the voice, styles and Earth imagery |
 
 Image and font credits are in [`www/shared/CREDITS.md`](www/shared/CREDITS.md).
 

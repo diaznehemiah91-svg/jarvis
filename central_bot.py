@@ -439,6 +439,9 @@ async def run(token: str, child: bool) -> int:
 
 def main(args: list[str]) -> int:
     child = "--child" in args
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")        # a Windows console cannot print every name
     if not child:
         os.chdir(os.environ.get("CENTRAL_HOME") or os.path.dirname(os.path.abspath(__file__)))
     init_trading_db(store.DB_PATH)

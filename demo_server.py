@@ -8,6 +8,10 @@ import json, os, sys, threading, traceback
 from urllib.parse import urlsplit
 from flask import Flask, abort, jsonify, request as flask_req, send_from_directory
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")        # a Windows console cannot print every name
+
 # Resolve paths relative to this file so it runs on any machine / OS.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WWW_DIR = os.path.join(BASE_DIR, 'www')
