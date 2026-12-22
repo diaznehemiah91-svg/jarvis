@@ -1,7 +1,7 @@
 import time
 import eel
 
-# Optional voice dependencies — JARVIS still runs (text-only) if they're missing.
+# Optional voice dependencies: the app still runs (text-only) if they're missing.
 try:
     import pyttsx3
     TTS_AVAILABLE = True
@@ -24,7 +24,7 @@ def speak(text):
     except Exception:
         pass
     if not TTS_AVAILABLE:
-        print(f"[jarvis] {text}")
+        print(f"[central] {text}")
         return
     try:
         engine = pyttsx3.init('sapi5')
@@ -34,12 +34,12 @@ def speak(text):
         engine.say(text)
         engine.runAndWait()
     except Exception as e:
-        print(f"[jarvis tts unavailable] {text}  ({e})")
+        print(f"[central voice unavailable] {text}  ({e})")
 
 
 def takecommand():
     if not SR_AVAILABLE:
-        print("[jarvis] speech recognition unavailable — use typed commands.")
+        print("[central] speech recognition unavailable — use typed commands.")
         return ""
 
     r = sr.Recognizer()
@@ -53,7 +53,7 @@ def takecommand():
 
             audio = r.listen(source, 10, 6)
     except Exception as e:
-        print(f"[jarvis] microphone unavailable: {e}")
+        print(f"[central] microphone unavailable: {e}")
         return ""
 
     try:
@@ -98,8 +98,9 @@ def allCommands(message=1):
             from engine.trading.regime import compute_regime_score
             from engine.trading.alerts import generate_full_briefing
             regime = compute_regime_score()
+            vix = f" VIX at {regime['vix_level']:.1f}." if regime.get("vix_level") else ""
             speak(f"Current market regime: {regime['regime_label']}. "
-                  f"Regime score is {regime['regime_score']:.2f}. VIX at {regime['vix_level']:.1f}.")
+                  f"Regime score is {regime['regime_score']:.2f}.{vix}")
             speak(regime['actions'][0] if regime['actions'] else "No specific actions.")
 
         elif "flow scan" in query or "whale block" in query or "options sweep" in query:

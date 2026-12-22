@@ -17,6 +17,7 @@ Docs: https://finnhub.io/docs/api
 """
 import json
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
@@ -169,20 +170,25 @@ def _cache_set(cache_key: str, value) -> None:
 
 # ── Core GET ──────────────────────────────────────────────────────────────────
 
+_throttle_lock = threading.Lock()
+
+
 def _throttle():
-    dt = time.time() - _last_call[0]
-    if dt < _MIN_INTERVAL:
-        time.sleep(_MIN_INTERVAL - dt)
-    _last_call[0] = time.time()
+    # Several threads share one 60-calls-a-minute allowance.
+    with _throttle_lock:
+        dt = time.time() - _last_call[0]
+        if dt < _MIN_INTERVAL:
+            time.sleep(_MIN_INTERVAL - dt)
+        _last_call[0] = time.time()
 
 
-def _get(path: str, params: dict, ttl: int):
+def _get(path: str, params: dict, ttl: int, cached_only: bool = False):
     cache_key = path + "?" + urlencode(sorted(params.items()))
     cached = _cache_get(cache_key, ttl)
     if cached is not None:
         return cached
 
-    if not is_configured():
+    if cached_only or not is_configured():
         return None
 
     try:
@@ -213,9 +219,9 @@ def get_quote(ticker: str) -> dict | None:
     return d
 
 
-def get_recommendation(ticker: str) -> list | None:
+def get_recommendation(ticker: str, cached_only: bool = False) -> list | None:
     """Analyst recommendation trends (latest first)."""
-    return _get("/stock/recommendation", {"symbol": ticker}, TTL_RECOMMENDATION)
+    return _get("/stock/recommendation", {"symbol": ticker}, TTL_RECOMMENDATION, cached_only)
 
 
 def get_company_news(ticker: str, days: int = 7) -> list | None:
@@ -258,12 +264,12 @@ def company_profile(ticker: str) -> dict | None:
 
 # ── Derived signals ───────────────────────────────────────────────────────────
 
-def analyst_bias(ticker: str) -> float | None:
+def analyst_bias(ticker: str, cached_only: bool = False) -> float | None:
     """
     Convert analyst recommendation counts into a bias in [-1, +1]:
       strongBuy=+1, buy=+0.5, hold=0, sell=-0.5, strongSell=-1
     """
-    recs = get_recommendation(ticker)
+    recs = get_recommendation(ticker, cached_only)
     if not recs:
         return None
     r = recs[0]  # most recent period

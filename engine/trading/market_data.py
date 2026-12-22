@@ -1,16 +1,19 @@
 """
-Market data layer — price + EMA + volume engine.
+Market data layer: price, EMA and volume.
 
 Data source priority:
-  1. Finnhub (free tier)  — real-time quotes + analyst recommendations
-  2. yfinance             — historical OHLCV (if installed & reachable)
-  3. Synthetic simulation — realistic fallback so the UI always works
+  1. Webull OpenAPI  — batch quotes and real daily history (needs an App Key)
+  2. Finnhub         — real-time quotes and analyst ratings (free key)
+  3. yfinance        — daily history (if installed and reachable)
+  4. Simulation      — invented prices so the screens are not empty
 
-Results are cached in SQLite to avoid redundant API calls.
+Every row records its source in `src`. Simulated rows are deleted for a ticker
+the moment a real quote arrives, so real and invented prices never mix.
 """
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -24,18 +27,45 @@ try:
 except ImportError:
     YF_AVAILABLE = False
 
+from engine.trading import clock
 from engine.trading import finnhub_client as finnhub
 from engine.trading import webull_client as webull
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP, get_sector_for_ticker
 
 DB_PATH = "jarvis.db"
 
+LIVE_SOURCES = ("webull", "finnhub", "yfinance")
 QUOTE_FRESH_SEC = 20   # Finnhub live quotes
 YF_FRESH_SEC = 120     # yfinance (heavier history pull)
 
 
 def _con() -> sqlite3.Connection:
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(DB_PATH, timeout=10)
+
+
+# Latest quote per symbol for the tape, the widget and the bot:
+# {SYMBOL: {price, chg_pct, prev_close, ext, ts, source, at}}
+_board: dict = {}
+
+
+def post_to_board(symbol: str, q: dict, source: str) -> None:
+    price, prev = q.get("c"), q.get("pc")
+    chg = q.get("chg_pct")
+    if chg is None and price and prev:
+        chg = (price - prev) / prev * 100
+    _board[symbol.upper()] = {
+        "price": price, "prev_close": prev, "chg_pct": round(chg, 2) if chg is not None else None,
+        "ext": q.get("ext"), "ts": q.get("ts"), "source": source, "at": time.time(),
+    }
+
+
+def board(symbols: list[str]) -> dict:
+    return {s: _board[s] for s in symbols if s in _board}
+
+
+def live_source_configured() -> bool:
+    """True when prices should come from a real feed, so nothing may be invented."""
+    return finnhub.is_configured() or webull.is_configured()
 
 
 # ── EMA helper ────────────────────────────────────────────────────────────────
@@ -52,51 +82,41 @@ def _ema(values: list[float], period: int) -> list[float]:
 
 # ── Fetch & cache ─────────────────────────────────────────────────────────────
 
-def fetch_ticker_data(ticker: str, days: int = 30, live: bool = False) -> list[dict]:
-    """Return cached OHLCV rows for ticker, refreshing from the network if stale.
-
-    When the background refresher is running, ordinary (non-live) callers just
-    read the DB so dashboard requests never queue behind the rate limiter.
-    """
-    today = datetime.now().strftime("%Y-%m-%d")
+def _is_fresh(ticker: str, window: int) -> bool:
     con = _con()
-    cur = con.cursor()
-
-    finnhub_live = finnhub.is_configured()
-    webull_live = webull.is_configured()
-    # Re-pull today's row once it's older than the freshness window, not just
-    # once per day — otherwise intraday prices freeze at the first fetch.
-    window = QUOTE_FRESH_SEC if (finnhub_live or webull_live) else YF_FRESH_SEC
-    cur.execute(
-        "SELECT 1 FROM market_data WHERE ticker=? AND trade_date=? "
-        "AND fetched_at >= datetime('now', ?) LIMIT 1",
-        (ticker, today, f"-{window} seconds"),
-    )
-    already_fresh = cur.fetchone() is not None
-    if not already_fresh and not live and _refresher_running():
-        cur.execute("SELECT 1 FROM market_data WHERE ticker=? AND trade_date=? LIMIT 1",
-                    (ticker, today))
-        already_fresh = cur.fetchone() is not None
+    row = con.execute(
+        "SELECT 1 FROM market_data WHERE ticker=? AND src!='sim' AND fetched_at >= datetime('now', ?) LIMIT 1",
+        (ticker, f"-{window} seconds")).fetchone()
     con.close()
+    return row is not None
 
-    # 1. Finnhub real-time quote → today's snapshot (primary source)
-    if not already_fresh and finnhub_live:
-        _pull_from_finnhub(ticker)
 
-    # 2. yfinance historical backfill — only when Finnhub isn't the source
-    #    (gives richer EMA history; skipped to avoid noise when a key is set)
-    if not already_fresh and not finnhub_live and YF_AVAILABLE:
-        _pull_from_yfinance(ticker, days)
+def fetch_ticker_data(ticker: str, days: int = 30, live: bool = False) -> list[dict]:
+    """
+    Daily rows for a ticker, newest last.
+
+    Only the background refresher passes live=True and touches the network.
+    While it runs, dashboard requests read what is stored and return at once.
+    """
+    real = live_source_configured()
+    if live or not _refresher_running():
+        # Judge age by when the row was fetched, not by its date: before the
+        # open, the newest real quote still belongs to the previous session.
+        if not _is_fresh(ticker, QUOTE_FRESH_SEC if real else YF_FRESH_SEC):
+            if finnhub.is_configured():
+                _pull_from_finnhub(ticker)
+            elif YF_AVAILABLE and not real:
+                _pull_from_yfinance(ticker, days)
 
     rows = _load_from_db(ticker, days)
 
-    # 3. Synthetic fallback: if no real data is available (offline / no key /
-    # unsupported ticker), seed a realistic series so the dashboard is always
-    # populated. Real data overwrites this automatically once a feed succeeds.
+    # Simulation: only when no real feed is set up. With a key saved, a ticker
+    # the feed cannot answer stays empty instead of showing a made-up price.
+    if real:
+        return [r for r in rows if r["src"] != "sim"]
     if not rows:
         _seed_synthetic(ticker, days)
         rows = _load_from_db(ticker, days)
-
     return rows
 
 
@@ -108,11 +128,13 @@ def _pull_from_finnhub(ticker: str) -> None:
     """
     q = finnhub.get_quote(ticker)
     if q:
+        q = {**q, "ts": q.get("t"), "chg_pct": q.get("dp")}
+        post_to_board(ticker, q, "finnhub")
         _upsert_today(ticker, q, "finnhub")
 
 
 def _upsert_today(ticker: str, q: dict, source: str) -> None:
-    """Write a live quote {c, o, h, l, v?} as today's market_data row and refresh its EMA."""
+    """Store a live quote {c, o, h, l, pc?, v?, ts?} as its session's row and refresh the EMA."""
     try:
         close = float(q.get("c") or 0)
         if close <= 0:
@@ -121,34 +143,48 @@ def _upsert_today(ticker: str, q: dict, source: str) -> None:
         high = float(q.get("h") or close)
         low = float(q.get("l") or close)
         volume = int(q.get("v") or 0)
-        today = datetime.now().strftime("%Y-%m-%d")
+        prev_close = float(q.get("pc") or 0)
+        day = clock.trade_date(q.get("ts") or None)
 
-        # Recompute EMA over historical closes + today's close
         con = _con()
         cur = con.cursor()
+        cur.execute("DELETE FROM market_data WHERE ticker=? AND src='sim'", (ticker,))
+        if prev_close > 0:
+            # Yesterday's close comes with the quote; without it the day's change
+            # could not be worked out until the app had run for two sessions.
+            before = clock.previous_trading_day(day)
+            cur.execute(
+                "INSERT OR IGNORE INTO market_data (ticker, trade_date, open, high, low, close, volume, "
+                "ema_21, volume_ratio, src) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1.0, ?)",
+                (ticker, before, prev_close, prev_close, prev_close, prev_close, prev_close, source),
+            )
         cur.execute(
-            "SELECT close FROM market_data WHERE ticker=? AND trade_date < ? "
-            "ORDER BY trade_date",
-            (ticker, today),
+            "SELECT close, volume FROM market_data WHERE ticker=? AND trade_date < ? ORDER BY trade_date",
+            (ticker, day),
         )
-        closes = [r[0] for r in cur.fetchall() if r[0]]
-        closes.append(close)
+        past = cur.fetchall()
+        closes = [r[0] for r in past if r[0]] + [close]
         ema21 = _ema(closes, 21)[-1]
+        vols = [r[1] for r in past if r[1]][-20:]
+        # A partial session always looks quiet next to full days, so only call
+        # volume unusual when it already beats the average.
+        ratio = volume / (sum(vols) / len(vols)) if volume and len(vols) >= 5 else 1.0
 
-        # Finnhub's free /quote has no volume (0) — keep any prior value then.
+        # Finnhub's free quote has no volume (0): keep the value already stored.
         cur.execute(
             """
             INSERT INTO market_data
-                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio, src)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(ticker, trade_date) DO UPDATE SET
                 open=excluded.open, high=excluded.high, low=excluded.low,
-                close=excluded.close, ema_21=excluded.ema_21,
+                close=excluded.close, ema_21=excluded.ema_21, src=excluded.src,
                 volume=CASE WHEN excluded.volume > 0 THEN excluded.volume ELSE market_data.volume END,
+                volume_ratio=CASE WHEN excluded.volume > 0 THEN excluded.volume_ratio ELSE market_data.volume_ratio END,
                 fetched_at=datetime('now')
             """,
-            (ticker, today, round(open_, 2), round(high, 2), round(low, 2),
-             round(close, 2), volume, round(ema21, 2), 1.0),
+            (ticker, day, round(open_, 4), round(high, 4), round(low, 4),
+             round(close, 4), volume, round(ema21, 4), round(ratio, 2), source),
         )
         con.commit()
         con.close()
@@ -156,61 +192,52 @@ def _upsert_today(ticker: str, q: dict, source: str) -> None:
         print(f"[market_data] {source} snapshot error for {ticker}: {e}")
 
 
+def _store_history(ticker: str, bars: list[dict], source: str) -> None:
+    """Replace a ticker's daily history with real bars {date, o, h, l, c, v}, oldest first."""
+    if not bars:
+        return
+    ema21 = _ema([b["c"] for b in bars], 21)
+    con = _con()
+    cur = con.cursor()
+    cur.execute("DELETE FROM market_data WHERE ticker=? AND src='sim'", (ticker,))
+    for i, b in enumerate(bars):
+        window = [x["v"] for x in bars[max(0, i - 20):i] if x["v"]]
+        ratio = b["v"] / (sum(window) / len(window)) if b["v"] and len(window) >= 5 else 1.0
+        cur.execute(
+            """
+            INSERT INTO market_data
+                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio, src)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ticker, trade_date) DO UPDATE SET
+                open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
+                volume=excluded.volume, ema_21=excluded.ema_21,
+                volume_ratio=excluded.volume_ratio, src=excluded.src, fetched_at=datetime('now')
+            """,
+            (ticker, b["date"], b["o"], b["h"], b["l"], b["c"], b["v"], ema21[i], round(ratio, 2), source),
+        )
+    con.commit()
+    con.close()
+
+
 def _pull_from_yfinance(ticker: str, days: int) -> None:
     try:
         end = datetime.now()
         start = end - timedelta(days=days + 30)  # extra for EMA warmup
-        t = yf.Ticker(ticker)
-        # `end` is exclusive — push it to tomorrow so today's live bar is included.
-        hist = t.history(start=start.strftime("%Y-%m-%d"),
-                         end=(end + timedelta(days=1)).strftime("%Y-%m-%d"))
+        # `end` is exclusive: push it to tomorrow so today's live bar is included.
+        hist = yf.Ticker(ticker).history(start=start.strftime("%Y-%m-%d"),
+                                         end=(end + timedelta(days=1)).strftime("%Y-%m-%d"))
         if hist.empty:
             return
-
-        closes = hist["Close"].tolist()
-        volumes = hist["Volume"].tolist()
-        dates = [d.strftime("%Y-%m-%d") for d in hist.index]
-
-        ema21 = _ema(closes, 21)
-        avg_vol_20 = []
-        for i in range(len(volumes)):
-            window = volumes[max(0, i - 19): i + 1]
-            avg_vol_20.append(sum(window) / len(window) if window else 0)
-
-        con = _con()
-        cur = con.cursor()
-        for i, date in enumerate(dates):
-            vol_ratio = (volumes[i] / avg_vol_20[i]) if avg_vol_20[i] > 0 else 1.0
-            cur.execute(
-                """
-                INSERT INTO market_data
-                    (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(ticker, trade_date) DO UPDATE SET
-                    open=excluded.open, high=excluded.high, low=excluded.low,
-                    close=excluded.close, volume=excluded.volume,
-                    ema_21=excluded.ema_21, volume_ratio=excluded.volume_ratio,
-                    fetched_at=datetime('now')
-                """,
-                (
-                    ticker,
-                    date,
-                    float(hist["Open"].iloc[i]),
-                    float(hist["High"].iloc[i]),
-                    float(hist["Low"].iloc[i]),
-                    float(closes[i]),
-                    int(volumes[i]),
-                    float(ema21[i]),
-                    float(vol_ratio),
-                ),
-            )
-        con.commit()
-        con.close()
+        _store_history(ticker, [
+            {"date": d.strftime("%Y-%m-%d"), "o": float(r["Open"]), "h": float(r["High"]),
+             "l": float(r["Low"]), "c": float(r["Close"]), "v": int(r["Volume"])}
+            for d, r in hist.iterrows()
+        ], "yfinance")
     except Exception as e:
         print(f"[market_data] yfinance error for {ticker}: {e}")
 
 
-# ── Synthetic fallback (smart-hybrid offline mode) ────────────────────────────
+# ── Simulation (only when no real feed is configured) ─────────────────────────
 
 # Approximate price anchors so synthetic data looks realistic per name.
 _PRICE_ANCHORS = {
@@ -272,8 +299,8 @@ def _seed_synthetic(ticker: str, days: int) -> None:
         cur.execute(
             """
             INSERT INTO market_data
-                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio, src)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sim')
             ON CONFLICT(ticker, trade_date) DO NOTHING
             """,
             (ticker, date, round(o, 2), round(h, 2), round(lo, 2),
@@ -289,7 +316,7 @@ def _load_from_db(ticker: str, days: int) -> list[dict]:
     cur = con.cursor()
     cur.execute(
         """
-        SELECT ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio
+        SELECT ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio, src
         FROM market_data
         WHERE ticker=? AND trade_date >= ?
         ORDER BY trade_date
@@ -298,7 +325,7 @@ def _load_from_db(ticker: str, days: int) -> list[dict]:
     )
     rows = cur.fetchall()
     con.close()
-    cols = ["ticker", "trade_date", "open", "high", "low", "close", "volume", "ema_21", "volume_ratio"]
+    cols = ["ticker", "trade_date", "open", "high", "low", "close", "volume", "ema_21", "volume_ratio", "src"]
     return [dict(zip(cols, r)) for r in rows]
 
 
@@ -325,9 +352,10 @@ def get_technical_bias(ticker: str) -> float:
             pct = (close - ema) / ema           # fraction above/below EMA
             ema_bias = max(-1.0, min(1.0, pct / 0.05))  # ±5% = extreme
 
-    # Blend in analyst recommendations when the live feed is configured.
+    # Blend in analyst recommendations when the live feed is configured. Cached
+    # only: the refresher keeps them warm so scoring never waits on the network.
     if finnhub.is_configured():
-        ab = finnhub.analyst_bias(ticker)
+        ab = finnhub.analyst_bias(ticker, cached_only=True)
         if ab is not None:
             # Thin EMA history (few snapshots) → lean on analyst signal more.
             history_depth = len(rows)
@@ -347,17 +375,43 @@ def get_sector_technical_bias(sector_key: str) -> float:
     return sum(scores) / len(scores)
 
 
-def get_vix_level() -> float:
-    """Fetch latest VIX close. Returns 18.0 as neutral fallback."""
-    if not YF_AVAILABLE:
-        return 18.0
-    try:
-        rows = fetch_ticker_data("^VIX", days=3)
+def get_vix_level() -> float | None:
+    """Latest VIX, or None when no connected feed carries it."""
+    if webull.is_configured():
+        v = webull.get_index("VIX")
+        if v:
+            return v
+    if YF_AVAILABLE:
+        rows = [r for r in _load_from_db("^VIX", 5) if r["src"] in LIVE_SOURCES]
+        if not rows:
+            _pull_from_yfinance("^VIX", 5)
+            rows = [r for r in _load_from_db("^VIX", 5) if r["src"] in LIVE_SOURCES]
         if rows:
-            return rows[-1].get("close", 18.0)
-    except Exception:
-        pass
-    return 18.0
+            return rows[-1].get("close")
+    return None
+
+
+# ── Where the prices on screen come from ──────────────────────────────────────
+
+def data_status(max_age_min: int = 20) -> dict:
+    """
+    LIVE only when a real quote was stored in the last few minutes. A saved key
+    that brings nothing back is reported as such, never as live.
+    """
+    con = _con()
+    rows = con.execute(
+        "SELECT src, COUNT(DISTINCT ticker), CAST(strftime('%s', MAX(fetched_at)) AS INTEGER) FROM market_data "
+        "WHERE src IN ('webull','finnhub','yfinance') AND fetched_at >= datetime('now', ?) "
+        "GROUP BY src ORDER BY 2 DESC", (f"-{max_age_min} minutes",)).fetchall()
+    con.close()
+    names = {"webull": "Webull", "finnhub": "Finnhub", "yfinance": "Yahoo"}
+    out = {"finnhub": finnhub.status(), "webull": webull.status(), "tracked": len(get_all_tickers())}
+    if rows:
+        src, n, at = rows[0]
+        return {**out, "mode": "LIVE", "provider": src, "label": names[src], "live_tickers": n, "last_quote_at": at}
+    if live_source_configured():
+        return {**out, "mode": "WAITING", "provider": None, "label": "No quotes yet", "live_tickers": 0, "last_quote_at": None}
+    return {**out, "mode": "SIM", "provider": None, "label": "Simulated", "live_tickers": 0, "last_quote_at": None}
 
 
 # ── Sector snapshot ───────────────────────────────────────────────────────────
@@ -388,25 +442,42 @@ def get_sector_snapshot(sector_key: str) -> dict:
 
 
 def refresh_all_tickers(days: int = 30) -> dict:
-    """Bulk-refresh market data for all tracked tickers. Returns summary."""
-    tickers = get_all_tickers() + ["^VIX", "SPY"]
+    """Refresh your watchlist first, then every tracked ticker. Returns a summary."""
+    from engine.trading import watchlist
+    tickers = list(dict.fromkeys(watchlist.active_symbols() + get_all_tickers() + ["SPY"]))
     ok, failed = [], []
     # One batched Webull call refreshes most tickers at once; anything it misses
     # falls through to the per-ticker Finnhub/yfinance path below.
     if webull.is_configured():
         try:
+            _backfill_history(tickers)
             for sym, q in webull.get_snapshots(tickers).items():
+                post_to_board(sym, q, "webull")
                 _upsert_today(sym, q, "webull")
         except Exception as e:
             print(f"[refresh] webull snapshot batch failed: {e}")
     for t in tickers:
         try:
             fetch_ticker_data(t, days, live=True)
+            if finnhub.is_configured() and not t.startswith("^"):
+                finnhub.get_recommendation(t)      # cached for 12 hours
             ok.append(t)
         except Exception as e:
             failed.append(t)
             print(f"[refresh] {t} failed: {e}")
     return {"refreshed": ok, "failed": failed}
+
+
+_history_day: dict = {}
+
+
+def _backfill_history(tickers: list[str]) -> None:
+    """Load real daily bars once per session for tickers that do not have them yet."""
+    day = clock.trade_date()
+    todo = [t for t in tickers if _history_day.get(t) != day and not t.startswith("^")]
+    for ticker, bars in (webull.get_daily_bars(todo) if todo else {}).items():
+        _store_history(ticker, bars, "webull")
+        _history_day[ticker] = day
 
 
 # ── Background refresher ──────────────────────────────────────────────────────
@@ -435,6 +506,6 @@ def start_background_refresh(pause: float = 10.0) -> None:
     if _refresher_running():
         _refresh_wake.set()
         return
-    t = threading.Thread(target=_refresh_loop, args=(pause,), daemon=True, name="jarvis-refresh")
+    t = threading.Thread(target=_refresh_loop, args=(pause,), daemon=True, name="central-refresh")
     _refresh_thread[0] = t
     t.start()

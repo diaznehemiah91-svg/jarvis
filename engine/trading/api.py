@@ -7,6 +7,8 @@ import threading
 
 import eel
 
+from engine.trading import central_agent
+from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.market_data import (
@@ -31,6 +33,7 @@ from engine.trading.opportunities import (
 # Initialize DB on import
 init_trading_db()
 start_background_refresh()
+central_agent.start()
 
 
 # ── Sector & Ticker data ──────────────────────────────────────────────────────
@@ -198,71 +201,10 @@ def searchTicker(query: str, limit: int = 15):
     return json.dumps(search_ticker(query, limit))
 
 
-# ── Data source status ────────────────────────────────────────────────────────
+# ── LA CENTRAL SRT endpoints (shared with demo_server.py) ─────────────────────
 
-@eel.expose
-def getDataStatus():
-    from engine.trading import finnhub_client as finnhub
-    return json.dumps(finnhub.status())
-
-
-@eel.expose
-def setApiKey(provider: str = "finnhub", key: str = ""):
-    """Save an API key/token supplied from the Settings panel (Finnhub / X / Discord)."""
-    if provider == "finnhub":
-        from engine.trading import finnhub_client as finnhub
-        return json.dumps(finnhub.set_key(key))
-    if provider == "x":
-        from engine.trading import news_aggregator as na
-        return json.dumps(na.set_x_token(key))
-    if provider.startswith("discord_"):
-        from engine.trading import discord_client as dc
-        return json.dumps(dc.set_setting(provider.replace("discord_", "", 1), key))
-    return json.dumps({"error": f"unknown provider {provider}"})
-
-
-# ── Webull (read-only) ────────────────────────────────────────────────────────
-
-@eel.expose
-def getWebullPortfolio():
-    from engine.trading import webull_client as wb
-    return json.dumps(wb.get_portfolio())
-
-
-@eel.expose
-def getWebullStatus():
-    from engine.trading import webull_client as wb
-    return json.dumps(wb.status())
-
-
-# ── Discord squawk room ───────────────────────────────────────────────────────
-
-@eel.expose
-def getDiscordStatus():
-    from engine.trading import discord_client as dc
-    return json.dumps(dc.status())
-
-
-@eel.expose
-def getDiscordFeed(limit: int = 15):
-    from engine.trading import discord_client as dc
-    return json.dumps(dc.get_feed(limit))
-
-
-@eel.expose
-def sendDiscordTest():
-    from engine.trading import discord_client as dc
-    return json.dumps(dc.send_message(
-        "✅ **JARVIS is connected.** Alert relay from the Live 3D Map is armed."))
-
-
-@eel.expose
-def relayAlertsToDiscord():
-    """Relay HIGH/CRITICAL flow alerts to the configured webhook (deduped)."""
-    from engine.trading import discord_client as dc
-    from engine.trading.alerts import generate_full_briefing
-    briefing = generate_full_briefing()
-    return json.dumps(dc.relay_alerts(briefing.get("alerts", [])))
+for _name, _fn in CENTRAL_HANDLERS.items():
+    eel.expose(_name)(_fn)
 
 
 # ── Background refresh ────────────────────────────────────────────────────────

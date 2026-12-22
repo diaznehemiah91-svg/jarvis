@@ -36,35 +36,26 @@ RSS_FEEDS = [
     ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex"),
 ]
 
-# ── Broker quote feeds: Webull (free/keyless) + Robinhood (login) ─────────────
-# JARVIS can pull live quotes straight from the brokers you already use.
-#
-#   QUOTE_PROVIDER controls the quote source priority:
-#     "auto"      → prefer Webull (free, no login), else Robinhood if logged in,
-#                   else fall back to Finnhub / yfinance / simulation (default)
-#     "webull"    → force the free keyless Webull feed
-#     "robinhood" → force Robinhood (needs the credentials below)
-#     "finnhub"   → ignore brokers, use the Finnhub key only
-#     "off"       → no broker feed
-#
-# Webull needs NO account or key — it uses the public quote gateway.
-# Robinhood needs your own login. Prefer setting these via the ⚙ KEYS panel
-# (stored locally in jarvis.db) rather than hardcoding them here. If you do use
-# env vars, never commit real credentials to source control.
-QUOTE_PROVIDER = os.environ.get("JARVIS_QUOTE_PROVIDER", "auto")
-ROBINHOOD_USERNAME = os.environ.get("ROBINHOOD_USERNAME", "")
-ROBINHOOD_PASSWORD = os.environ.get("ROBINHOOD_PASSWORD", "")
-# TOTP secret (the base32 string from RH's authenticator-app setup), only if 2FA is on.
-ROBINHOOD_MFA_SECRET = os.environ.get("ROBINHOOD_MFA_SECRET", "")
-
 # ── Optional premium flow APIs (add later if you want) ────────────────────────
 UNUSUAL_WHALES_KEY = os.environ.get("UNUSUAL_WHALES_KEY", "")
 TRADIER_TOKEN = os.environ.get("TRADIER_TOKEN", "")
 ALPHA_VANTAGE_KEY = os.environ.get("ALPHA_VANTAGE_KEY", "")
 
-# ── Webull OpenAPI (read-only: accounts, positions, balance, quotes) ─────────
-# Set these as environment variables — never hardcode them in this file.
+# ── Webull OpenAPI (read-only: quotes, watchlists, news, positions) ──────────
+# Paste the App Key + Secret in the Keys panel, or set these environment
+# variables. Never hardcode them in this file: the repository is public.
 WEBULL_APP_KEY = os.environ.get("WEBULL_APP_KEY", "")
 WEBULL_APP_SECRET = os.environ.get("WEBULL_APP_SECRET", "")
 WEBULL_REGION = os.environ.get("WEBULL_REGION", "us")        # us | hk | jp
 WEBULL_ACCOUNT_ID = os.environ.get("WEBULL_ACCOUNT_ID", "")  # optional; defaults to first account
+
+# ── LA CENTRAL SRT ───────────────────────────────────────────────────────────
+APP_NAME = "LA CENTRAL SRT"
+
+# ElevenLabs voice (optional). Without a key the browser's own voice speaks.
+ELEVENLABS_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "onwK4e9ZLuTAKqWW03F9")  # Daniel, British newsreader
+ELEVENLABS_MODEL = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")
+
+# Minutes between passes of the Central agent (news vs Discord sentiment).
+CENTRAL_INTERVAL_MIN = int(os.environ.get("CENTRAL_INTERVAL_MIN", "10") or 10)

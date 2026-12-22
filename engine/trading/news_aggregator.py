@@ -40,9 +40,10 @@ except Exception:
 
 from engine.config import RSS_FEEDS, X_BEARER_TOKEN, X_NEWS_HANDLES
 from engine.trading import finnhub_client as finnhub
+from engine.trading import store
 
 DB_PATH = "jarvis.db"
-_UA = {"User-Agent": "Mozilla/5.0 (JARVIS news aggregator)"}
+_UA = {"User-Agent": "Mozilla/5.0 (compatible; news reader)"}
 
 # How authoritative / market-moving each source is (0..1).
 SOURCE_WEIGHT = {
@@ -72,37 +73,11 @@ def _vader(text: str) -> float:
 # ── cache helpers (reuse api_cache table) ───────────────────────────────────────
 
 def _cache_get(key: str, ttl: int):
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.cursor()
-        cur.execute("SELECT payload, fetched_at FROM api_cache WHERE cache_key=?", (key,))
-        row = cur.fetchone()
-        con.close()
-        if not row:
-            return None
-        payload, fetched_at = row
-        if datetime.now() - datetime.fromisoformat(fetched_at) > timedelta(seconds=ttl):
-            return None
-        return json.loads(payload)
-    except Exception:
-        return None
+    return store.cache_get(key, ttl)
 
 
 def _cache_set(key: str, value) -> None:
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.cursor()
-        cur.execute(
-            """INSERT INTO api_cache (cache_key, payload, fetched_at)
-               VALUES (?, ?, datetime('now'))
-               ON CONFLICT(cache_key) DO UPDATE SET
-                   payload=excluded.payload, fetched_at=datetime('now')""",
-            (key, json.dumps(value)),
-        )
-        con.commit()
-        con.close()
-    except Exception:
-        pass
+    store.cache_set(key, value)
 
 
 # ── scoring ─────────────────────────────────────────────────────────────────────
