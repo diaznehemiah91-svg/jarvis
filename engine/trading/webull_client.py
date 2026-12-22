@@ -31,7 +31,7 @@ except ImportError:
     REQUESTS_AVAILABLE = False
 
 from engine import config
-from engine.trading import store
+from engine.trading import clock, store
 
 HOSTS = {
     "us": "api.webull.com", "hk": "api.webull.hk", "jp": "api.webull.co.jp",
@@ -388,12 +388,13 @@ def _parse_quote(q: dict) -> dict | None:
     ext = []
     for price, pct, ts, name in (
         ("ovn_price", "ovn_change_ratio", "ovn_last_trade_time", "overnight"),
-        ("extend_hour_last_price", "extend_hour_change_ratio", "extend_hour_last_trade_time", "extended"),
+        ("extend_hour_last_price", "extend_hour_change_ratio", "extend_hour_last_trade_time", ""),
     ):
         p, t = _num(q.get(price)), _ms(q.get(ts))
         if p and t and t > (out["ts"] or 0):
             r = _num(q.get(pct))
-            ext.append((t, {"price": p, "chg_pct": r * 100 if r is not None else None, "session": name, "ts": t}))
+            session = name or ("pre" if clock.to_et(t).hour < 12 else "post")
+            ext.append((t, {"price": p, "chg_pct": r * 100 if r is not None else None, "session": session, "ts": t}))
     out["ext"] = max(ext, key=lambda e: e[0])[1] if ext else None
     return out
 

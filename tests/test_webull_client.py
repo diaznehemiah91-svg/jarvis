@@ -96,6 +96,11 @@ class QuoteTest(Base):
         self.assertAlmostEqual(q["chg_pct"], 10.0)
         self.assertEqual((q["ext"]["session"], q["ext"]["price"]), ("overnight", 11.5))
 
+    def test_a_print_outside_hours_is_named_after_its_session(self):
+        for epoch, want in ((1797938256, "pre"), (1797977700, "post")):       # 6:17 AM and 5:15 PM in New York
+            q = wb._parse_quote({**self.ROW, "ovn_price": None, "extend_hour_last_trade_time": epoch * 1000})
+            self.assertEqual(q["ext"]["session"], want)
+
     def test_unknown_stock_is_retried_as_fund(self):
         self.keys()
         seen = []

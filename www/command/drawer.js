@@ -52,7 +52,7 @@ function drawerHtml(t, a, ripple, news) {
       <h2 class="dw-name" id="drawerTitle">${esc(t)}</h2>
       <p class="dw-sector">${esc(q.name || a.sector || '')}</p>
       <p class="dw-price">${money(price)} <span class="${tone(chg, 0.005)}">${has(chg) ? pct(chg) : ''}</span>${made ? ' <em class="made">Simulated</em>' : ''}</p>
-      ${q.ext ? `<p class="faint">${money(q.ext.price)} (${pct(q.ext.chg_pct)}) ${q.ext.session === 'overnight' ? 'overnight' : 'outside regular hours'}</p>` : ''}
+      ${q.ext ? `<p class="faint">${money(q.ext.price)} (${pct(q.ext.chg_pct)}) ${EXT_WORD[q.ext.session] || ''}</p>` : ''}
     </header>
 
     <section class="block">

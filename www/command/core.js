@@ -183,6 +183,7 @@ function renderSimNotice() {
 
 // ── Watchlist tape ──────────────────────────────────────────────────────────
 let tapeKey = '';
+const EXT_WORD = { pre: 'pre-market', post: 'after hours', overnight: 'overnight' };
 function renderTape() {
   const el = $('tape'), w = State.watch;
   const quotes = (w?.quotes || []).filter((q) => has(q.price));
@@ -217,7 +218,7 @@ function renderTape() {
     px.textContent = money(now);
     chg.textContent = pct(q.chg_pct);
     chg.className = 'q-chg ' + tone(q.chg_pct, 0.005);
-    ext.textContent = q.ext ? `${money(q.ext.price)} ${q.ext.session === 'overnight' ? 'overnight' : 'after hours'}` : '';
+    ext.textContent = q.ext ? `${money(q.ext.price)} ${EXT_WORD[q.ext.session] || ''}` : '';
   });
 }
 
