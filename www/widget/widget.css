@@ -248,7 +248,7 @@ button.tag:hover { border-color: var(--gold); color: var(--gold); }
 }
 
 /* ── The tab it floated out of ────────────────────────────────────────── */
-#away { display: grid; place-content: center; justify-items: center; gap: 12px; height: 100%; padding: 24px; text-align: center; }
+#away { display: grid; align-content: start; justify-items: center; gap: 12px; height: 100%; padding: 14vh 24px 24px; background: url('/shared/hall.webp') 50% 100% / cover; text-align: center; }
 #away .wordmark { font-size: 22px; }
 #away h2 { margin-top: 12px; font-size: 19px; font-weight: 600; text-wrap: balance; }
 #away .btn { margin-top: 12px; }

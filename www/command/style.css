@@ -17,14 +17,12 @@ body {
 .link:disabled { color: var(--ink-3); text-decoration: none; }
 kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 3px; color: var(--ink-3); font: 500 var(--t-xs)/1.4 var(--font); }
 
-/* ── Opening: the name stretches into place as two lines meet under it ── */
-.opening { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: var(--void); pointer-events: none; animation: opening-out .45s 1.2s var(--ease) forwards; }
-.opening .wordmark { font-size: clamp(32px, 6.4vw, 92px); animation: stretch .95s var(--ease) both; }
-.opening::before, .opening::after { content: ''; position: absolute; top: calc(50% + clamp(30px, 5vw, 72px)); width: 50%; height: 1px; }
-.opening::before { left: 0; background: linear-gradient(90deg, transparent, var(--gold)); transform-origin: left; animation: run-in .8s var(--ease) both; }
-.opening::after { right: 0; background: linear-gradient(270deg, transparent, var(--gold)); transform-origin: right; animation: run-in .8s var(--ease) both; }
+/* ── Opening: the empty exchange lights up, then dissolves into the live globe ── */
+.opening { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; overflow: hidden; background: var(--void); pointer-events: none; animation: opening-out .8s 1.7s ease-in forwards; }
+.opening .hall { position: absolute; inset: 0; background: url('/shared/hall.webp') 50% 100% / cover; animation: hall-in 2.5s var(--ease) both; }
+.opening .wordmark { position: relative; top: -17vh; font-size: clamp(32px, 6.4vw, 92px); animation: stretch 1.1s .15s var(--ease) both; }
+@keyframes hall-in { from { opacity: 0; transform: scale(1.14); filter: brightness(.2); } 45% { opacity: 1; filter: brightness(1); } to { transform: scale(1); } }
 @keyframes stretch { from { font-stretch: 50%; opacity: 0; } to { font-stretch: 125%; opacity: 1; } }
-@keyframes run-in { from { transform: scaleX(0); } }
 @keyframes opening-out { to { opacity: 0; visibility: hidden; } }
 
 /* ── Header ───────────────────────────────────────────────────────────── */

@@ -259,7 +259,7 @@ function opening() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   try { if (sessionStorage.getItem('central.opened')) return; sessionStorage.setItem('central.opened', '1'); } catch { return; }
   $('opening').hidden = false;
-  setTimeout(() => $('opening').remove(), 1700);
+  setTimeout(() => $('opening').remove(), 2600);
 }
 
 // ── Start ───────────────────────────────────────────────────────────────────
