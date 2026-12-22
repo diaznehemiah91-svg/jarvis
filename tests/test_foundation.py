@@ -165,6 +165,27 @@ class RealAndSimulatedTest(DbCase):
         con.close()
 
 
+class OldLoginTest(unittest.TestCase):
+    def test_a_saved_robinhood_password_is_wiped_from_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "old.db")
+            init_trading_db(path)
+            con = sqlite3.connect(path)
+            con.execute("INSERT INTO api_cache (cache_key, payload) VALUES ('__robinhood_creds__', ?)", ('{"password": "hunter2-plain"}',))
+            con.execute("INSERT INTO api_cache (cache_key, payload) VALUES ('__finnhub_api_key__', '\"keep\"')")
+            con.commit()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.close()
+            self.assertTrue(any(b"hunter2-plain" in open(os.path.join(folder, f), "rb").read() for f in os.listdir(folder)))
+            init_trading_db(path)
+            for f in os.listdir(folder):
+                with open(os.path.join(folder, f), "rb") as raw:
+                    self.assertNotIn(b"hunter2-plain", raw.read(), f)
+            con = sqlite3.connect(path)
+            self.assertEqual(con.execute("SELECT cache_key FROM api_cache").fetchall(), [("__finnhub_api_key__",)])
+            con.close()
+
+
 class ServerGuardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

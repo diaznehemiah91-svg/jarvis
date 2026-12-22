@@ -152,9 +152,23 @@ def init_trading_db(db_path: str = "jarvis.db") -> None:
     """)
 
     _separate_simulated_rows(cur)
-
     con.commit()
+    _erase_robinhood_login(con)
     con.close()
+
+
+def _erase_robinhood_login(con) -> None:
+    """
+    An earlier version kept a Robinhood username, password and 2FA secret here in
+    plain text. Overwrite them: an ordinary delete leaves the bytes in the file.
+    """
+    old = ("__robinhood_creds__", "__quote_provider__", "__webull_did__")
+    if not con.execute("SELECT 1 FROM api_cache WHERE cache_key=?", old[:1]).fetchone():
+        return
+    con.execute("PRAGMA secure_delete=ON")
+    con.execute("DELETE FROM api_cache WHERE cache_key IN (?, ?, ?)", old)
+    con.commit()
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def _separate_simulated_rows(cur) -> None:
