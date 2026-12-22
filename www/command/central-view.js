@@ -7,7 +7,7 @@ function globeSpot() {
   if (State.view === 'central') {
     const wide = window.innerWidth >= 1100;
     const side = wide ? Math.min(400, Math.max(320, window.innerWidth * 0.25)) : 0;
-    return { el: $('hub'), hall: true, wheel: true, inset: { left: side, right: side, top: 0, bottom: wide ? 72 : 0 } };
+    return { el: $('hub'), hall: true, wheel: true, inset: { left: side, right: side, top: wide ? 48 : 0, bottom: wide ? 72 : 0 } };
   }
   if (State.view === 'overview') return { el: $('ovGlobe'), hall: false, wheel: false, inset: { left: 0, right: 0, top: 0, bottom: 0 } };
   if (State.view === 'sectors') return { el: $('sectorGlobe'), hall: false, wheel: false, inset: { left: 0, right: 0, top: 0, bottom: 0 } };

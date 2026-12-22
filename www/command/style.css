@@ -182,7 +182,7 @@ kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 3px; color
 .globe-tools { top: 46px; gap: 6px; }
 .globe-tools .btn { min-height: 32px; width: 34px; background: rgba(0, 0, 0, .55); }
 .globe-tools .chip { background-color: rgba(0, 0, 0, .55); }
-.venues { bottom: 14px; gap: 2px 6px; }
+.venues { bottom: 0; gap: 2px 6px; padding: 34px 0 12px; background: linear-gradient(transparent, rgba(0, 0, 0, .82) 42%, #000); }
 .venue { display: grid; grid-template: auto auto / auto auto; column-gap: 8px; padding: 5px 10px; border: 0; border-radius: var(--r); background: none; text-align: left; font-size: var(--t-xs); line-height: 1.35; color: var(--ink-3); }
 .venue:hover { background: rgba(255, 196, 107, .09); }
 .venue span { font-weight: 600; }
