@@ -10,7 +10,7 @@ import eel
 from engine.trading.db_schema import init_trading_db
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.market_data import (
-    get_sector_snapshot, refresh_all_tickers, get_technical_bias,
+    get_sector_snapshot, get_technical_bias, start_background_refresh,
 )
 from engine.trading.sentiment import (
     score_reddit, score_news, get_aggregate_sentiment,
@@ -30,6 +30,7 @@ from engine.trading.opportunities import (
 
 # Initialize DB on import
 init_trading_db()
+start_background_refresh()
 
 
 # ── Sector & Ticker data ──────────────────────────────────────────────────────
@@ -52,8 +53,8 @@ def getSectorSnapshot(sector_key: str):
 
 @eel.expose
 def refreshMarketData():
-    result = refresh_all_tickers()
-    return json.dumps(result)
+    start_background_refresh()
+    return json.dumps({"status": "refresh_started"})
 
 
 # ── Sentiment ─────────────────────────────────────────────────────────────────
@@ -201,20 +202,8 @@ def searchTicker(query: str, limit: int = 15):
 
 @eel.expose
 def getDataStatus():
-    """Merged quote-feed status. A live broker (Webull/Robinhood) wins the badge;
-    otherwise the Finnhub view is reported. Both sub-statuses are attached."""
     from engine.trading import finnhub_client as finnhub
-    from engine.trading import broker_client as broker
-    fh = finnhub.status()
-    bk = broker.status()
-    if bk.get("mode") == "LIVE":
-        merged = {**fh, **bk}
-    else:
-        merged = dict(fh)
-        merged["label"] = "LIVE · FINNHUB" if fh.get("mode") == "LIVE" else None
-    merged["finnhub"] = fh
-    merged["broker"] = bk
-    return json.dumps(merged)
+    return json.dumps(finnhub.status())
 
 
 @eel.expose
@@ -229,25 +218,25 @@ def setApiKey(provider: str = "finnhub", key: str = ""):
     return json.dumps({"error": f"unknown provider {provider}"})
 
 
+# ── Webull (read-only) ────────────────────────────────────────────────────────
+
 @eel.expose
-def setQuoteProvider(provider: str = "auto"):
-    """Choose the live quote source: auto | webull | robinhood | finnhub | off."""
-    from engine.trading import broker_client as broker
-    return json.dumps(broker.set_provider(provider))
+def getWebullPortfolio():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.get_portfolio())
 
 
 @eel.expose
-def setRobinhoodCredentials(username: str = "", password: str = "", mfa_secret: str = ""):
-    """Save Robinhood login locally (jarvis.db) and validate with a login."""
-    from engine.trading import broker_client as broker
-    return json.dumps(broker.set_robinhood_credentials(username, password, mfa_secret))
+def getWebullStatus():
+    from engine.trading import webull_client as wb
+    return json.dumps(wb.status())
 
 
 # ── Background refresh ────────────────────────────────────────────────────────
 
 def _background_refresh():
-    """Runs in a daemon thread — refreshes market data then triggers sentiment."""
-    refresh_all_tickers()
+    """Runs in a daemon thread — wakes the price refresher then rescores sentiment."""
+    start_background_refresh()
     score_reddit()
     score_news()
 

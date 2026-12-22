@@ -710,7 +710,7 @@ kbd {
 
 /* ════ NEWS ════════════════════════════════════════════════════════════ */
 .news-tabs { display: flex; gap: 6px; }
-#view-news { display: flex; flex-direction: column; height: 100%; }
+#view-news.active { display: flex; flex-direction: column; height: 100%; }
 #view-news .view-head { flex-shrink: 0; }
 .news-grid {
   display: grid;
@@ -1742,3 +1742,22 @@ kbd {
 .settings-select option { background: #0a1322; color: var(--text); }
 .squawk-toggle input:checked ~ .squawk-state,
 .squawk-row:has(input:checked) .squawk-state { color: var(--bull-glow); }
+
+/* ── Webull portfolio ─────────────────────────────────────────────── */
+.pf-updated { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+.pf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.pf-stat { border: 1px solid var(--stroke); border-radius: 10px; padding: 12px 14px; background: rgba(0, 212, 255, 0.03); }
+.pf-stat-lbl { display: block; font-size: 10px; letter-spacing: 2px; color: var(--text-dim); margin-bottom: 6px; }
+.pf-stat-val { font-family: var(--font-mono); font-size: 18px; font-weight: 600; }
+.pf-table-wrap { overflow-x: auto; border: 1px solid var(--stroke); border-radius: 10px; }
+.pf-table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 13px; }
+.pf-table th { text-align: right; font-size: 10px; letter-spacing: 1.5px; color: var(--text-dim); font-weight: 500; padding: 10px 14px; border-bottom: 1px solid var(--stroke); }
+.pf-table td { text-align: right; padding: 10px 14px; border-bottom: 1px solid var(--stroke); }
+.pf-table th:first-child, .pf-table td:first-child { text-align: left; }
+.pf-table tr:last-child td { border-bottom: none; }
+.pf-sym { color: var(--cyan-soft); font-weight: 600; }
+.pf-type { color: var(--text-dim); font-size: 10px; margin-left: 6px; }
+.pf-up { color: var(--green); }
+.pf-dn { color: var(--red); }
+.pf-msg { margin-top: 14px; font-size: 13px; color: var(--text-dim); }
+.pf-msg.err { color: var(--red); }

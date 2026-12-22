@@ -96,6 +96,24 @@ a realistic **SIM mode** so the UI always works.
 
 *(Gemini / LLM support is wired via `LLM_KEY` for when you're ready to add it.)*
 
+### Webull (optional, read-only)
+
+JARVIS can show your Webull positions, balance and P&L (the **Webull** tab, or
+press `7`) and use Webull's batch quotes to refresh prices faster. It only
+reads data and never places or cancels orders.
+
+Set these environment variables (never put them in a file you commit):
+
+| Variable | Value |
+|---|---|
+| `WEBULL_APP_KEY` | your Webull OpenAPI App Key |
+| `WEBULL_APP_SECRET` | your Webull OpenAPI App Secret |
+| `WEBULL_REGION` | `us` (default), `hk` or `jp` |
+| `WEBULL_ACCOUNT_ID` | optional; defaults to your first account |
+
+On Windows: `setx WEBULL_APP_KEY "..."` and `setx WEBULL_APP_SECRET "..."`,
+then open a new terminal and restart JARVIS.
+
 ### Run it
 
 ```bash

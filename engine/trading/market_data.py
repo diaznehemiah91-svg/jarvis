@@ -10,6 +10,7 @@ Results are cached in SQLite to avoid redundant API calls.
 """
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -24,10 +25,13 @@ except ImportError:
     YF_AVAILABLE = False
 
 from engine.trading import finnhub_client as finnhub
-from engine.trading import broker_client as broker
+from engine.trading import webull_client as webull
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP, get_sector_for_ticker
 
 DB_PATH = "jarvis.db"
+
+QUOTE_FRESH_SEC = 20   # Finnhub live quotes
+YF_FRESH_SEC = 120     # yfinance (heavier history pull)
 
 
 def _con() -> sqlite3.Connection:
@@ -48,35 +52,40 @@ def _ema(values: list[float], period: int) -> list[float]:
 
 # ── Fetch & cache ─────────────────────────────────────────────────────────────
 
-def fetch_ticker_data(ticker: str, days: int = 30) -> list[dict]:
-    """Return cached OHLCV rows for ticker, refreshing from yfinance if stale."""
+def fetch_ticker_data(ticker: str, days: int = 30, live: bool = False) -> list[dict]:
+    """Return cached OHLCV rows for ticker, refreshing from the network if stale.
+
+    When the background refresher is running, ordinary (non-live) callers just
+    read the DB so dashboard requests never queue behind the rate limiter.
+    """
     today = datetime.now().strftime("%Y-%m-%d")
     con = _con()
     cur = con.cursor()
 
+    finnhub_live = finnhub.is_configured()
+    webull_live = webull.is_configured()
+    # Re-pull today's row once it's older than the freshness window, not just
+    # once per day — otherwise intraday prices freeze at the first fetch.
+    window = QUOTE_FRESH_SEC if (finnhub_live or webull_live) else YF_FRESH_SEC
     cur.execute(
-        "SELECT * FROM market_data WHERE ticker=? AND trade_date=? LIMIT 1",
-        (ticker, today),
+        "SELECT 1 FROM market_data WHERE ticker=? AND trade_date=? "
+        "AND fetched_at >= datetime('now', ?) LIMIT 1",
+        (ticker, today, f"-{window} seconds"),
     )
     already_fresh = cur.fetchone() is not None
+    if not already_fresh and not live and _refresher_running():
+        cur.execute("SELECT 1 FROM market_data WHERE ticker=? AND trade_date=? LIMIT 1",
+                    (ticker, today))
+        already_fresh = cur.fetchone() is not None
     con.close()
 
-    # 1. Broker real-time quote (Webull / Robinhood) → today's snapshot.
-    #    Highest priority: these carry intraday volume, which the free Finnhub
-    #    /quote endpoint does not. Succeeds silently or falls through.
-    broker_live = broker.is_configured()
-    got_broker = False
-    if not already_fresh and broker_live:
-        got_broker = _pull_from_broker(ticker)
-
-    # 2. Finnhub real-time quote → today's snapshot (fallback price source)
-    finnhub_live = finnhub.is_configured()
-    if not already_fresh and not got_broker and finnhub_live:
+    # 1. Finnhub real-time quote → today's snapshot (primary source)
+    if not already_fresh and finnhub_live:
         _pull_from_finnhub(ticker)
 
-    # 3. yfinance historical backfill — only when no live quote source is active
-    #    (gives richer EMA history; skipped to avoid noise when a feed is set)
-    if not already_fresh and not got_broker and not finnhub_live and YF_AVAILABLE:
+    # 2. yfinance historical backfill — only when Finnhub isn't the source
+    #    (gives richer EMA history; skipped to avoid noise when a key is set)
+    if not already_fresh and not finnhub_live and YF_AVAILABLE:
         _pull_from_yfinance(ticker, days)
 
     rows = _load_from_db(ticker, days)
@@ -91,75 +100,6 @@ def fetch_ticker_data(ticker: str, days: int = 30) -> list[dict]:
     return rows
 
 
-def _pull_from_broker(ticker: str) -> bool:
-    """Fetch a real-time quote from the active broker (Webull/Robinhood) and
-    upsert it as today's market_data row. Unlike Finnhub's free quote, broker
-    snapshots include intraday volume, so volume_ratio stays meaningful.
-
-    Returns True if a row was written, False so callers can fall through.
-    """
-    q = broker.get_quote(ticker)
-    if not q:
-        return False
-    today = datetime.now().strftime("%Y-%m-%d")
-    return _upsert_broker_row(ticker, q, today)
-
-
-def _upsert_broker_row(ticker: str, q: dict, today: str) -> bool:
-    """Write one broker quote as today's market_data row (EMA + volume_ratio)."""
-    try:
-        close = float(q.get("c") or 0)
-        if close <= 0:
-            return False
-        open_ = float(q.get("o") or close)
-        high = float(q.get("h") or close)
-        low = float(q.get("l") or close)
-        vol = int(q.get("v") or 0)
-
-        con = _con()
-        cur = con.cursor()
-        # Recompute EMA over historical closes + today's close.
-        cur.execute(
-            "SELECT close FROM market_data WHERE ticker=? AND trade_date < ? "
-            "ORDER BY trade_date",
-            (ticker, today),
-        )
-        closes = [r[0] for r in cur.fetchall() if r[0]]
-        closes.append(close)
-        ema21 = _ema(closes, 21)[-1]
-
-        # 20-day average volume for a real volume_ratio (whale/sweep detectors).
-        cur.execute(
-            "SELECT volume FROM market_data WHERE ticker=? AND trade_date < ? "
-            "ORDER BY trade_date DESC LIMIT 20",
-            (ticker, today),
-        )
-        prior_vols = [r[0] for r in cur.fetchall() if r[0]]
-        avg_vol = (sum(prior_vols) / len(prior_vols)) if prior_vols else 0
-        vol_ratio = round(vol / avg_vol, 2) if (vol and avg_vol) else 1.0
-
-        cur.execute(
-            """
-            INSERT INTO market_data
-                (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(ticker, trade_date) DO UPDATE SET
-                open=excluded.open, high=excluded.high, low=excluded.low,
-                close=excluded.close, volume=excluded.volume,
-                ema_21=excluded.ema_21, volume_ratio=excluded.volume_ratio,
-                fetched_at=datetime('now')
-            """,
-            (ticker, today, round(open_, 2), round(high, 2), round(low, 2),
-             round(close, 2), vol, round(ema21, 2), vol_ratio),
-        )
-        con.commit()
-        con.close()
-        return True
-    except Exception as e:
-        print(f"[market_data] broker snapshot error for {ticker}: {e}")
-        return False
-
-
 def _pull_from_finnhub(ticker: str) -> None:
     """Fetch a real-time quote and upsert it as today's market_data row.
 
@@ -167,8 +107,12 @@ def _pull_from_finnhub(ticker: str) -> None:
     signal sharpens over time as JARVIS runs each day.
     """
     q = finnhub.get_quote(ticker)
-    if not q:
-        return
+    if q:
+        _upsert_today(ticker, q, "finnhub")
+
+
+def _upsert_today(ticker: str, q: dict, source: str) -> None:
+    """Write a live quote {c, o, h, l, v?} as today's market_data row and refresh its EMA."""
     try:
         close = float(q.get("c") or 0)
         if close <= 0:
@@ -176,6 +120,7 @@ def _pull_from_finnhub(ticker: str) -> None:
         open_ = float(q.get("o") or close)
         high = float(q.get("h") or close)
         low = float(q.get("l") or close)
+        volume = int(q.get("v") or 0)
         today = datetime.now().strftime("%Y-%m-%d")
 
         # Recompute EMA over historical closes + today's close
@@ -190,7 +135,7 @@ def _pull_from_finnhub(ticker: str) -> None:
         closes.append(close)
         ema21 = _ema(closes, 21)[-1]
 
-        # Volume isn't on the free /quote endpoint; keep any prior value or 0.
+        # Finnhub's free /quote has no volume (0) — keep any prior value then.
         cur.execute(
             """
             INSERT INTO market_data
@@ -199,15 +144,16 @@ def _pull_from_finnhub(ticker: str) -> None:
             ON CONFLICT(ticker, trade_date) DO UPDATE SET
                 open=excluded.open, high=excluded.high, low=excluded.low,
                 close=excluded.close, ema_21=excluded.ema_21,
+                volume=CASE WHEN excluded.volume > 0 THEN excluded.volume ELSE market_data.volume END,
                 fetched_at=datetime('now')
             """,
             (ticker, today, round(open_, 2), round(high, 2), round(low, 2),
-             round(close, 2), 0, round(ema21, 2), 1.0),
+             round(close, 2), volume, round(ema21, 2), 1.0),
         )
         con.commit()
         con.close()
     except Exception as e:
-        print(f"[market_data] finnhub snapshot error for {ticker}: {e}")
+        print(f"[market_data] {source} snapshot error for {ticker}: {e}")
 
 
 def _pull_from_yfinance(ticker: str, days: int) -> None:
@@ -215,7 +161,9 @@ def _pull_from_yfinance(ticker: str, days: int) -> None:
         end = datetime.now()
         start = end - timedelta(days=days + 30)  # extra for EMA warmup
         t = yf.Ticker(ticker)
-        hist = t.history(start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d"))
+        # `end` is exclusive — push it to tomorrow so today's live bar is included.
+        hist = t.history(start=start.strftime("%Y-%m-%d"),
+                         end=(end + timedelta(days=1)).strftime("%Y-%m-%d"))
         if hist.empty:
             return
 
@@ -239,6 +187,7 @@ def _pull_from_yfinance(ticker: str, days: int) -> None:
                     (ticker, trade_date, open, high, low, close, volume, ema_21, volume_ratio)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(ticker, trade_date) DO UPDATE SET
+                    open=excluded.open, high=excluded.high, low=excluded.low,
                     close=excluded.close, volume=excluded.volume,
                     ema_21=excluded.ema_21, volume_ratio=excluded.volume_ratio,
                     fetched_at=datetime('now')
@@ -441,24 +390,51 @@ def get_sector_snapshot(sector_key: str) -> dict:
 def refresh_all_tickers(days: int = 30) -> dict:
     """Bulk-refresh market data for all tracked tickers. Returns summary."""
     tickers = get_all_tickers() + ["^VIX", "SPY"]
-
-    # Warm today's rows in one batch when a broker feed is active (Robinhood
-    # quotes batch natively; big efficiency win over per-ticker calls).
-    try:
-        if broker.is_configured():
-            today = datetime.now().strftime("%Y-%m-%d")
-            snaps = broker.get_snapshots([t for t in tickers if not t.startswith("^")])
-            for sym, q in (snaps or {}).items():
-                _upsert_broker_row(sym, q, today)
-    except Exception as e:
-        print(f"[refresh] broker batch warm failed: {e}")
-
     ok, failed = [], []
+    # One batched Webull call refreshes most tickers at once; anything it misses
+    # falls through to the per-ticker Finnhub/yfinance path below.
+    if webull.is_configured():
+        try:
+            for sym, q in webull.get_snapshots(tickers).items():
+                _upsert_today(sym, q, "webull")
+        except Exception as e:
+            print(f"[refresh] webull snapshot batch failed: {e}")
     for t in tickers:
         try:
-            fetch_ticker_data(t, days)
+            fetch_ticker_data(t, days, live=True)
             ok.append(t)
         except Exception as e:
             failed.append(t)
             print(f"[refresh] {t} failed: {e}")
     return {"refreshed": ok, "failed": failed}
+
+
+# ── Background refresher ──────────────────────────────────────────────────────
+
+_refresh_thread = [None]
+_refresh_wake = threading.Event()
+
+
+def _refresher_running() -> bool:
+    t = _refresh_thread[0]
+    return bool(t and t.is_alive())
+
+
+def _refresh_loop(pause: float) -> None:
+    while True:
+        try:
+            refresh_all_tickers(days=30)
+        except Exception as e:
+            print(f"[refresh] sweep failed: {e}")
+        _refresh_wake.wait(pause)
+        _refresh_wake.clear()
+
+
+def start_background_refresh(pause: float = 10.0) -> None:
+    """Keep every tracked ticker warm in the DB so dashboard calls never block on the network."""
+    if _refresher_running():
+        _refresh_wake.set()
+        return
+    t = threading.Thread(target=_refresh_loop, args=(pause,), daemon=True, name="jarvis-refresh")
+    _refresh_thread[0] = t
+    t.start()

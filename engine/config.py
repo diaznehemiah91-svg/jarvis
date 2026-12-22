@@ -61,3 +61,10 @@ ROBINHOOD_MFA_SECRET = os.environ.get("ROBINHOOD_MFA_SECRET", "")
 UNUSUAL_WHALES_KEY = os.environ.get("UNUSUAL_WHALES_KEY", "")
 TRADIER_TOKEN = os.environ.get("TRADIER_TOKEN", "")
 ALPHA_VANTAGE_KEY = os.environ.get("ALPHA_VANTAGE_KEY", "")
+
+# ── Webull OpenAPI (read-only: accounts, positions, balance, quotes) ─────────
+# Set these as environment variables — never hardcode them in this file.
+WEBULL_APP_KEY = os.environ.get("WEBULL_APP_KEY", "")
+WEBULL_APP_SECRET = os.environ.get("WEBULL_APP_SECRET", "")
+WEBULL_REGION = os.environ.get("WEBULL_REGION", "us")        # us | hk | jp
+WEBULL_ACCOUNT_ID = os.environ.get("WEBULL_ACCOUNT_ID", "")  # optional; defaults to first account

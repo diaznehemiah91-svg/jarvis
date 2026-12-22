@@ -55,7 +55,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadAll();
   loadNews();                              // populate the overview Breaking-News rail
   setInterval(loadNews, 4 * 60 * 1000);    // refresh headlines every 4 min
-  setInterval(loadAll, 5 * 60 * 1000); // auto-refresh every 5 min
+  // Backend keeps prices warm in the background, so a 60s reload is cheap.
+  let loading = false;
+  setInterval(async () => {
+    if (document.hidden || loading) return;
+    loading = true;
+    try { await loadAll(); } finally { loading = false; }
+  }, 60 * 1000);
+  // Positions move with the market: refresh every 15s while the Webull view is open.
+  setInterval(() => { if (!document.hidden && State.view === 'portfolio') loadPortfolio(); }, 15 * 1000);
 
   // Greet once data is ready
   setTimeout(() => {
@@ -786,6 +794,55 @@ function fmtM(v) {
   return '$' + (v / 1e3).toFixed(0) + 'K';
 }
 
+// ════ WEBULL PORTFOLIO ══════════════════════════════════════════════════════
+async function loadPortfolio() {
+  State.portfolio = await call('getWebullPortfolio');
+  renderPortfolio();
+}
+
+function renderPortfolio() {
+  const p = State.portfolio;
+  const rows = document.getElementById('pfRows');
+  const msg = document.getElementById('pfMsg');
+  const stats = document.getElementById('pfStats');
+  if (!rows || !p) return;
+  const money = v => v == null ? '—' : (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const num = v => v == null ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 });
+  const cls = v => v == null ? '' : (v >= 0 ? 'pf-up' : 'pf-dn');
+
+  document.getElementById('pfUpdated').textContent = p.configured
+    ? `${p.account_id_masked || ''} · updated ${p.updated_at?.slice(11) || ''}` : '';
+
+  const b = p.balance || {};
+  stats.innerHTML = p.configured ? [
+    ['TOTAL VALUE', money(b.total_asset), ''],
+    ['MARKET VALUE', money(b.market_value), ''],
+    ['CASH', money(b.cash), ''],
+    ['BUYING POWER', money(b.buying_power), ''],
+    ['UNREALIZED P&L', money(b.unrealized_pl), cls(b.unrealized_pl)],
+  ].map(([l, v, c]) => `<div class="pf-stat"><span class="pf-stat-lbl">${l}</span><span class="pf-stat-val ${c}">${v}</span></div>`).join('') : '';
+
+  const positions = p.positions || [];
+  rows.innerHTML = positions.map(r => {
+    const pct = r.upl_rate == null ? null : r.upl_rate * 100;
+    return `<tr>
+      <td><span class="pf-sym">${escapeHtml(r.symbol)}</span>${r.type ? `<span class="pf-type">${escapeHtml(r.type)}</span>` : ''}</td>
+      <td>${num(r.qty)}</td><td>${money(r.avg_cost)}</td><td>${money(r.last)}</td>
+      <td>${money(r.market_value)}</td><td class="${cls(r.upl)}">${money(r.upl)}</td>
+      <td class="${cls(pct)}">${pct == null ? '—' : (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%'}</td>
+    </tr>`;
+  }).join('');
+
+  msg.className = 'pf-msg' + (p.error ? ' err' : '');
+  msg.textContent = !p.configured ? (p.message || 'Webull is not connected.')
+    : p.error ? `Webull: ${p.error}`
+    : positions.length ? '' : 'No open positions.';
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 // ════ FLOW VIEW ═════════════════════════════════════════════════════════════
 function renderFlow() {
   const all = (State.briefing?.alerts || []).filter(a =>
@@ -962,6 +1019,7 @@ function switchView(view) {
       if (State.heatmap) renderGlobe(State.layerFilter);
     }
   }
+  if (view === 'portfolio') loadPortfolio();
   if (view === 'news' && !State.news) {
     loadNews();
   }
@@ -1664,7 +1722,7 @@ function initKeyboard() {
     // Arrow Up/Down cycle through opportunities
     if (e.key === 'ArrowDown') { e.preventDefault(); _cycleOpportunity(1); return; }
     if (e.key === 'ArrowUp')   { e.preventDefault(); _cycleOpportunity(-1); return; }
-    const map = { '1': 'overview', '2': 'heatmap', '3': 'opportunities', '4': 'options', '5': 'flow', '6': 'news' };
+    const map = { '1': 'overview', '2': 'heatmap', '3': 'opportunities', '4': 'options', '5': 'flow', '6': 'news', '7': 'portfolio' };
     if (map[e.key]) switchView(map[e.key]);
     if (e.key.toLowerCase() === 'v') Voice.startListening(handleVoiceCommand);
     if (e.key.toLowerCase() === 'b') speakBriefing();
