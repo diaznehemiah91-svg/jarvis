@@ -1,9 +1,9 @@
 """
-JARVIS boot launcher.
+LA CENTRAL SRT launcher.
 
-Starts the JARVIS web backend, waits until it's ready, then opens the
-Command Center in a clean Chrome application window (no tabs / address bar).
-Designed to be launched at Windows startup via start_jarvis.bat.
+Starts the web server, waits until it answers, then opens the command center in
+its own Chrome window. start_jarvis.bat runs this at Windows startup. The file
+names keep the old "jarvis" so existing startup shortcuts go on working.
 
 Usage:
     python jarvis_boot.py
@@ -13,12 +13,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 
 HOST = "127.0.0.1"
 PORT = 8765
-URL = f"http://localhost:{PORT}/command/"
+URL = f"http://localhost:{PORT}/command/"          # health check / base
+BOOT_URL = f"{URL}#central"
 
 
 def find_chrome() -> str | None:
@@ -38,21 +40,47 @@ def find_chrome() -> str | None:
     return None
 
 
+def tell(message: str) -> None:
+    """Say it where it will be seen. start_jarvis.bat runs without a console."""
+    print(f"[central] {message}")
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "LA CENTRAL SRT", 0x40)
+
+
+def who_answers() -> str:
+    """'ours' when the app is already running, 'other' for anything else on the port, '' for nothing."""
+    ask = urllib.request.Request(f"http://localhost:{PORT}/api/getMarketClock", data=b"[]", headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(ask, timeout=3) as reply:
+            return "ours" if b"next_session" in reply.read() else "other"
+    except urllib.error.HTTPError:
+        return "other"
+    except (OSError, ValueError):
+        return ""
+
+
+_problem = [""]
+
+
 def start_server() -> None:
-    """Run the Flask web backend (blocks)."""
-    # Import here so the module loads in this process/thread
-    from demo_server import app
-    app.run(host=HOST, port=PORT, debug=False, use_reloader=False, threaded=True)
+    """Run the web server. Returns only when it could not start."""
+    try:
+        from demo_server import app, start_engine
+        start_engine()
+        app.run(host=HOST, port=PORT, debug=False, use_reloader=False, threaded=True)
+    except ImportError as e:
+        _problem[0] = f"The Python package '{e.name}' is missing. Open a terminal and run:  pip install flask requests"
+    except (Exception, SystemExit) as e:
+        _problem[0] = f"The server could not start ({type(e).__name__}: {e})."
 
 
 def wait_for_server(timeout: float = 25.0) -> bool:
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            urllib.request.urlopen(URL, timeout=1.5)
+    while time.time() < deadline and not _problem[0]:
+        if who_answers() == "ours":
             return True
-        except Exception:
-            time.sleep(0.4)
+        time.sleep(0.4)
     return False
 
 
@@ -62,38 +90,44 @@ def open_app_window() -> None:
         # --app mode = chromeless application window (premium kiosk feel)
         subprocess.Popen([
             chrome,
-            f"--app={URL}",
+            f"--app={BOOT_URL}",
             "--start-maximized",
             "--new-window",
             f"--user-data-dir={os.path.join(os.path.expanduser('~'), '.jarvis-chrome')}",
         ])
     else:
-        print("[jarvis] Chrome not found — opening in default browser.")
-        webbrowser.open(URL)
+        print("[central] Chrome not found, opening your default browser.")
+        webbrowser.open(BOOT_URL)
 
 
 def main() -> None:
-    print("=" * 52)
-    print("  J.A.R.V.I.S  —  Command Center booting…")
-    print("=" * 52)
+    there = who_answers()
+    if there == "ours":
+        print("[central] already running, opening the window")
+        open_app_window()
+        return
+    if there:
+        tell(f"Another program is using port {PORT}, most likely an older copy of this app that is still running. "
+             "Restart the computer, or end pythonw.exe in Task Manager. Then start LA CENTRAL SRT again.")
+        return
 
-    server_thread = threading.Thread(target=start_server, daemon=True)
-    server_thread.start()
-
-    print(f"[jarvis] starting backend on {URL} …")
+    print(f"[central] LA CENTRAL SRT is starting on {URL}")
+    threading.Thread(target=start_server, daemon=True).start()
     if wait_for_server():
-        print("[jarvis] backend ready — launching Command Center window")
-        open_app_window()
+        print(f"[central] ready at {BOOT_URL}")
+    elif _problem[0]:
+        tell(_problem[0])
+        return
     else:
-        print("[jarvis] backend did not respond in time; opening anyway")
-        open_app_window()
+        print("[central] the server is slow to answer; opening the window anyway")
+    open_app_window()
 
     # Keep the process (and server) alive while the dashboard is open.
     try:
         while True:
             time.sleep(3600)
     except KeyboardInterrupt:
-        print("\n[jarvis] shutting down. Goodbye, sir.")
+        print("\n[central] stopped.")
 
 
 if __name__ == "__main__":

@@ -7,10 +7,12 @@ import threading
 
 import eel
 
+from engine.trading import central_agent, discord_client
+from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.market_data import (
-    get_sector_snapshot, refresh_all_tickers, get_technical_bias,
+    ensure_quote, get_sector_snapshot, get_technical_bias, start_background_refresh,
 )
 from engine.trading.sentiment import (
     score_reddit, score_news, get_aggregate_sentiment,
@@ -30,6 +32,9 @@ from engine.trading.opportunities import (
 
 # Initialize DB on import
 init_trading_db()
+start_background_refresh()
+discord_client.start()
+central_agent.start()
 
 
 # ── Sector & Ticker data ──────────────────────────────────────────────────────
@@ -52,8 +57,8 @@ def getSectorSnapshot(sector_key: str):
 
 @eel.expose
 def refreshMarketData():
-    result = refresh_all_tickers()
-    return json.dumps(result)
+    start_background_refresh()
+    return json.dumps({"status": "refresh_started"})
 
 
 # ── Sentiment ─────────────────────────────────────────────────────────────────
@@ -160,7 +165,8 @@ def getSectorHeatmap():
 
 @eel.expose
 def getTickerAssessment(ticker: str):
-    return json.dumps(score_ticker(ticker))
+    ensure_quote(ticker)
+    return json.dumps(score_ticker(ticker.upper()))
 
 
 # ── News engine ───────────────────────────────────────────────────────────────
@@ -197,31 +203,17 @@ def searchTicker(query: str, limit: int = 15):
     return json.dumps(search_ticker(query, limit))
 
 
-# ── Data source status ────────────────────────────────────────────────────────
+# ── LA CENTRAL SRT endpoints (shared with demo_server.py) ─────────────────────
 
-@eel.expose
-def getDataStatus():
-    from engine.trading import finnhub_client as finnhub
-    return json.dumps(finnhub.status())
-
-
-@eel.expose
-def setApiKey(provider: str = "finnhub", key: str = ""):
-    """Save an API key/token supplied from the Settings panel (Finnhub / X)."""
-    if provider == "finnhub":
-        from engine.trading import finnhub_client as finnhub
-        return json.dumps(finnhub.set_key(key))
-    if provider == "x":
-        from engine.trading import news_aggregator as na
-        return json.dumps(na.set_x_token(key))
-    return json.dumps({"error": f"unknown provider {provider}"})
+for _name, _fn in CENTRAL_HANDLERS.items():
+    eel.expose(_name)(_fn)
 
 
 # ── Background refresh ────────────────────────────────────────────────────────
 
 def _background_refresh():
-    """Runs in a daemon thread — refreshes market data then triggers sentiment."""
-    refresh_all_tickers()
+    """Runs in a daemon thread — wakes the price refresher then rescores sentiment."""
+    start_background_refresh()
     score_reddit()
     score_news()
 

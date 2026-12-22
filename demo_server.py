@@ -1,39 +1,98 @@
 """
-Demo Flask server that serves the JARVIS www/ directory and provides
-mock API endpoints that mimic the Eel backend, so the dashboard
-can be screenshotted without Eel installed.
+LA CENTRAL SRT web server.
+
+Serves the www/ folder and the same endpoints the Eel desktop app exposes, on
+this machine only (127.0.0.1). jarvis_boot.py starts it and opens the window.
 """
-import json, os, sys, threading
-from datetime import datetime
-from flask import Flask, send_from_directory, jsonify
+import json, os, sys, threading, traceback
+from urllib.parse import urlsplit
+from flask import Flask, abort, jsonify, request as flask_req, send_from_directory
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")        # a Windows console cannot print every name
 
 # Resolve paths relative to this file so it runs on any machine / OS.
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WWW_DIR = os.path.join(BASE_DIR, 'www')
 sys.path.insert(0, BASE_DIR)
+# jarvis.db is opened by relative path; the Discord bot opens the same file.
+os.chdir(os.environ.get("CENTRAL_HOME") or BASE_DIR)
 
-# Bootstrap DB and run one pass of mock sentiment so we have data
+from engine.trading import central_agent, discord_client
+from engine.trading.central_api import HANDLERS as CENTRAL_HANDLERS
 from engine.trading.db_schema import init_trading_db
-from engine.trading.sentiment import score_reddit, score_news
+from engine.trading.market_data import ensure_quote, start_background_refresh
+from engine.trading.sentiment import score_reddit, score_news, get_sector_sentiment
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
 from engine.trading.regime import compute_regime_score, detect_rotation
 from engine.trading.alerts import generate_full_briefing, get_dca_candidates
 from engine.trading.flow_tracker import get_recent_alerts, map_flow_ripple, run_full_scan
-from engine.trading.sentiment import get_sector_sentiment
 from engine.trading.opportunities import (
     get_top_opportunities, get_options_ideas, get_sector_heatmap, score_ticker,
 )
 
 init_trading_db()
-score_reddit()
-score_news()
-# Seed an initial institutional-flow scan so the feed is populated on first load
-try:
-    run_full_scan()
-except Exception as _e:
-    print('initial flow scan skipped:', _e)
 
-app = Flask(__name__, static_folder=WWW_DIR)
+
+def _warm_up():
+    """First scans. They call rate-limited services, so the window must not wait for them."""
+    for step in (score_reddit, score_news, run_full_scan):
+        try:
+            step()
+        except Exception as e:
+            print(f"[startup] {step.__name__} skipped: {e}")
+
+
+def start_engine():
+    """Everything that runs in the background for as long as the app is open."""
+    start_background_refresh()       # quotes
+    discord_client.start()           # the bot, or plain channel reading without it
+    central_agent.start()            # headlines, scores and the comparison
+    threading.Thread(target=_warm_up, daemon=True, name="central-warmup").start()
+
+
+app = Flask(__name__, static_folder=None)
+
+# ── Local use only ────────────────────────────────────────────────────────────
+_LOCAL = {"localhost", "127.0.0.1", "::1"}
+
+
+@app.before_request
+def _only_this_machine():
+    """
+    Any website open in the same browser can send requests to localhost. Accept
+    calls only when they are addressed to this machine and come from its own pages.
+    """
+    if (urlsplit("//" + flask_req.host).hostname or "") not in _LOCAL:
+        abort(403)
+    if flask_req.method == "POST":
+        origin = flask_req.headers.get("Origin")
+        if origin and urlsplit(origin).netloc != flask_req.host:
+            abort(403)
+        if flask_req.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+            abort(403)
+        if not flask_req.is_json:
+            abort(415)
+
+
+# Headlines and chat messages are escaped where they are drawn. This is the second
+# lock: scripts run only from here and from TradingView, for its chart.
+_POLICY = "; ".join((
+    "default-src 'self'", "script-src 'self' https://s3.tradingview.com", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "frame-src https://*.tradingview.com https://*.tradingview-widget.com",
+    "object-src 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+))
+
+
+@app.after_request
+def _guard_pages(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"          # no other site may frame these pages
+    if flask_req.path.startswith(("/command", "/widget")):
+        response.headers["Content-Security-Policy"] = _POLICY
+    return response
+
 
 # ── Serve static files ────────────────────────────────────────────────────────
 @app.route('/')
@@ -48,6 +107,10 @@ def trading():
 @app.route('/trading/<path:path>')
 def trading_static(path):
     return send_from_directory(os.path.join(WWW_DIR, 'trading'), path)
+
+@app.route('/widget/')
+def widget():
+    return send_from_directory(os.path.join(WWW_DIR, 'widget'), 'index.html')
 
 @app.route('/command/')
 @app.route('/command/index.html')
@@ -84,7 +147,7 @@ window.eel = new Proxy({}, {
         })
         .then(r => r.json())
         .then(data => data.result)
-        .catch(e => { console.error('[eel-shim]', name, e); return '{}'; });
+        .catch(e => { console.error('[central]', name, e); return null; });
 
         if (typeof callback === 'function') p.then(callback);
         return p;
@@ -97,7 +160,7 @@ window.eel = new Proxy({}, {
     return Response(js, mimetype='application/javascript')
 
 # ── API dispatcher ────────────────────────────────────────────────────────────
-HANDLERS = {}
+HANDLERS = dict(CENTRAL_HANDLERS)
 
 def api(name):
     def decorator(fn):
@@ -107,23 +170,15 @@ def api(name):
 
 @app.route('/api/<name>', methods=['POST'])
 def api_handler(name):
-    args = []
-    try:
-        args = flask_request_json() or []
-    except Exception:
-        pass
     handler = HANDLERS.get(name)
-    if handler:
-        try:
-            result = handler(*args)
-            return jsonify({"result": result})
-        except Exception as e:
-            return jsonify({"result": "{}", "error": str(e)})
-    return jsonify({"result": "{}"})
-
-from flask import request as flask_req
-def flask_request_json():
-    return flask_req.get_json(silent=True) or []
+    if not handler:
+        return jsonify({"result": None, "error": f"unknown endpoint {name}"}), 404
+    args = flask_req.get_json(silent=True)
+    try:
+        return jsonify({"result": handler(*(args if isinstance(args, list) else []))})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"result": None, "error": type(e).__name__}), 500
 
 # ── API handlers ──────────────────────────────────────────────────────────────
 
@@ -185,11 +240,13 @@ def getRegimeHistory(days=7):
 
 @api('refreshMarketData')
 def refreshMarketData():
-    return json.dumps({"status": "ok"})
+    from engine.trading.market_data import start_background_refresh
+    start_background_refresh()
+    return json.dumps({"status": "refresh_started"})
 
 @api('triggerBackgroundRefresh')
 def triggerBackgroundRefresh():
-    return json.dumps({"status": "refresh_started"})
+    return refreshMarketData()
 
 @api('runRedditSentiment')
 def runRedditSentiment():
@@ -218,26 +275,12 @@ def getSectorHeatmap():
 
 @api('getTickerAssessment')
 def getTickerAssessment(ticker='NVDA'):
-    return json.dumps(score_ticker(ticker))
+    ensure_quote(ticker)
+    return json.dumps(score_ticker(ticker.upper()))
 
 @api('runFlowScan')
 def runFlowScan(tradier_token='', unusual_whales_key=''):
     return json.dumps(run_full_scan(tradier_token, unusual_whales_key))
-
-@api('getDataStatus')
-def getDataStatus():
-    from engine.trading import finnhub_client as finnhub
-    return json.dumps(finnhub.status())
-
-@api('setApiKey')
-def setApiKey(provider='finnhub', key=''):
-    if provider == 'finnhub':
-        from engine.trading import finnhub_client as finnhub
-        return json.dumps(finnhub.set_key(key))
-    if provider == 'x':
-        from engine.trading import news_aggregator as na
-        return json.dumps(na.set_x_token(key))
-    return json.dumps({"error": f"unknown provider {provider}"})
 
 @api('getCompanyNews')
 def getCompanyNews(ticker='NVDA', limit=12):
@@ -265,4 +308,5 @@ def searchTicker(query='', limit=15):
     return json.dumps(search_ticker(query, limit))
 
 if __name__ == '__main__':
-    app.run(host='127.0.0.1', port=8765, debug=False)
+    start_engine()
+    app.run(host='127.0.0.1', port=8765, debug=False, threaded=True)

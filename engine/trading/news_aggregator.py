@@ -1,23 +1,13 @@
 """
-News Aggregator — the "most powerful news" engine.
+Headlines from every source: Finnhub, public RSS feeds, Yahoo's per-symbol feed,
+Reddit search and X.
 
-Pulls headlines for each company (and the broad market) from multiple sources,
-scores each with VADER sentiment, and ranks them by a composite POWER SCORE so
-the strongest, most market-moving stories float to the top.
-
-Sources (all free / keyless unless noted):
-  • Finnhub company-news + general market news      (uses existing client)
-  • Reddit search RSS  (r/stocks, r/wallstreetbets) (keyless)
-  • Configurable RSS feeds (Reuters, CNBC, …)       (keyless, engine/config.py)
-  • X / Twitter social feed (Walter Bloomberg, etc.) (PAID — dormant until you
-    set X_BEARER_TOKEN; then breaking headlines appear automatically)
-
-Power score = recency_weight × source_weight × (0.4 + 0.6 × |sentiment|)
-so a fresh headline from a high-authority source with a strong sentiment
-charge ranks highest. Everything is cached in the api_cache SQLite table.
-
-Educational/research output — not financial advice.
+fetch_rss() and fetch_x() raise SourceError with a sentence for the page, so a
+source that stops answering is seen. The older get_*_news() functions blend all
+sources, rank them by a power score (recency, authority of the source, strength
+of the wording) and leave out whatever failed.
 """
+import html
 import json
 import re
 import sqlite3
@@ -27,82 +17,54 @@ from urllib.parse import quote_plus
 from xml.etree import ElementTree as ET
 
 try:
-    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-    VADER_AVAILABLE = True
-except Exception:
-    VADER_AVAILABLE = False
-
-try:
     import requests
     REQUESTS_AVAILABLE = True
 except Exception:
     REQUESTS_AVAILABLE = False
 
-from engine.config import RSS_FEEDS, X_BEARER_TOKEN, X_NEWS_HANDLES
+from engine.config import RSS_FEEDS, X_BEARER_TOKEN, YAHOO_SYMBOL_FEED
 from engine.trading import finnhub_client as finnhub
+from engine.trading import lexicon, store
 
 DB_PATH = "jarvis.db"
-_UA = {"User-Agent": "Mozilla/5.0 (JARVIS news aggregator)"}
+_UA = {"User-Agent": "Mozilla/5.0 (compatible; news reader)"}
 
-# How authoritative / market-moving each source is (0..1).
+# How much a source counts (0..1).
 SOURCE_WEIGHT = {
-    "X": 1.0,            # instant breaking (Walter Bloomberg / squawk)
+    "X": 0.8,
     "Reuters": 0.95,
     "Bloomberg": 0.95,
+    "Dow Jones": 0.9,
     "CNBC": 0.85,
     "MarketWatch": 0.8,
+    "Benzinga": 0.7,
+    "Seeking Alpha": 0.7,
     "Yahoo Finance": 0.7,
-    "Finnhub": 0.75,
-    "Reddit": 0.55,
-    "RSS": 0.7,
+    "Finnhub": 0.7,
+    "Reddit": 0.4,
 }
+DEFAULT_WEIGHT = 0.6
+_MAIN_NAMES = ("Reuters", "Bloomberg", "Dow Jones", "CNBC", "MarketWatch", "Benzinga", "Seeking Alpha", "Yahoo")
 
-_analyzer = None
+
+class SourceError(Exception):
+    """A source that did not answer. The text is shown to the user."""
 
 
-def _vader(text: str) -> float:
-    global _analyzer
-    if not VADER_AVAILABLE or not text:
-        return 0.0
-    if _analyzer is None:
-        _analyzer = SentimentIntensityAnalyzer()
-    return _analyzer.polarity_scores(text)["compound"]
+def source_name(raw: str, default: str = "Finnhub") -> str:
+    """One name per outlet, so "CNBC Markets" and "CNBC.com" carry the same weight."""
+    known = next((k for k in _MAIN_NAMES if k.lower() in str(raw or "").lower()), "")
+    return "Yahoo Finance" if known == "Yahoo" else known or str(raw or "").strip()[:40] or default
 
 
 # ── cache helpers (reuse api_cache table) ───────────────────────────────────────
 
 def _cache_get(key: str, ttl: int):
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.cursor()
-        cur.execute("SELECT payload, fetched_at FROM api_cache WHERE cache_key=?", (key,))
-        row = cur.fetchone()
-        con.close()
-        if not row:
-            return None
-        payload, fetched_at = row
-        if datetime.now() - datetime.fromisoformat(fetched_at) > timedelta(seconds=ttl):
-            return None
-        return json.loads(payload)
-    except Exception:
-        return None
+    return store.cache_get(key, ttl)
 
 
 def _cache_set(key: str, value) -> None:
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.cursor()
-        cur.execute(
-            """INSERT INTO api_cache (cache_key, payload, fetched_at)
-               VALUES (?, ?, datetime('now'))
-               ON CONFLICT(cache_key) DO UPDATE SET
-                   payload=excluded.payload, fetched_at=datetime('now')""",
-            (key, json.dumps(value)),
-        )
-        con.commit()
-        con.close()
-    except Exception:
-        pass
+    store.cache_set(key, value)
 
 
 # ── scoring ─────────────────────────────────────────────────────────────────────
@@ -120,22 +82,22 @@ def _recency_weight(ts: float) -> float:
 
 
 def _power_score(source: str, sentiment: float, ts: float) -> float:
-    sw = SOURCE_WEIGHT.get(source, 0.6)
+    sw = SOURCE_WEIGHT.get(source, DEFAULT_WEIGHT)
     rw = _recency_weight(ts)
     charge = 0.4 + 0.6 * min(abs(sentiment), 1.0)
     return round(sw * rw * charge, 4)
 
 
 def _label(sentiment: float) -> str:
-    if sentiment >= 0.35:
+    if sentiment >= 0.3:
         return "bullish"
-    if sentiment <= -0.35:
+    if sentiment <= -0.3:
         return "bearish"
     return "neutral"
 
 
 def _mk(headline, url, source, ts, summary=""):
-    s = _vader((headline or "") + ". " + (summary or ""))
+    s = lexicon.headline_score(headline or "", summary or "")[0]
     return {
         "headline": (headline or "").strip(),
         "summary": (summary or "").strip()[:280],
@@ -164,15 +126,7 @@ def _finnhub_market(limit: int = 30) -> list:
     out = []
     rows = finnhub.get_market_news("general") if finnhub.is_configured() else None
     for n in (rows or [])[:limit]:
-        src = n.get("source") or "Finnhub"
-        # Normalise well-known sources so they get the right authority weight.
-        for known in ("Reuters", "Bloomberg", "CNBC", "MarketWatch", "Yahoo"):
-            if known.lower() in src.lower():
-                src = "Yahoo Finance" if known == "Yahoo" else known
-                break
-        else:
-            src = "Finnhub"
-        out.append(_mk(n.get("headline"), n.get("url"), src,
+        out.append(_mk(n.get("headline"), n.get("url"), source_name(n.get("source")),
                        n.get("datetime", 0), n.get("summary", "")))
     return out
 
@@ -205,42 +159,48 @@ def _reddit(ticker: str, limit: int = 8) -> list:
 
 # ── source: RSS feeds (keyless) ─────────────────────────────────────────────────
 
-def _rss_feed(name: str, url: str, limit: int = 12, match: str = "") -> list:
+def fetch_rss(name: str, url: str, limit: int = 40) -> list[dict]:
+    """[{headline, summary, url, source, ts}] from one feed, or SourceError."""
     if not REQUESTS_AVAILABLE:
-        return []
-    out = []
+        raise SourceError("The Python package 'requests' is missing.")
     try:
         r = requests.get(url, headers=_UA, timeout=8)
-        if r.status_code != 200:
-            return []
-        root = ET.fromstring(r.content)
-        items = root.findall(".//item")[:40]
-        src = "Reuters" if "reuters" in name.lower() else (
-            "CNBC" if "cnbc" in name.lower() else (
-            "MarketWatch" if "marketwatch" in name.lower() else (
-            "Yahoo Finance" if "yahoo" in name.lower() else "RSS")))
-        for it in items:
-            title = (it.findtext("title") or "").strip()
-            link = (it.findtext("link") or "").strip()
-            desc = re.sub("<[^>]+>", "", it.findtext("description") or "")
-            ts = _parse_rfc822(it.findtext("pubDate") or "")
-            if match and match.lower() not in (title + " " + desc).lower():
-                continue
-            out.append(_mk(title, link, src, ts, desc))
-            if len(out) >= limit:
-                break
-    except Exception:
+    except requests.RequestException:
+        raise SourceError(f"{name} could not be reached.") from None
+    if r.status_code != 200:
+        raise SourceError(f"{name} answered {r.status_code}.")
+    try:
+        items = ET.fromstring(r.content).findall(".//item")
+    except ET.ParseError:
+        raise SourceError(f"{name} sent something that is not a news feed.") from None
+    return [{
+        "headline": _plain(it.findtext("title")), "summary": _plain(it.findtext("description"))[:280],
+        "url": (it.findtext("link") or "").strip(), "source": source_name(name, name),
+        "ts": _parse_rfc822(it.findtext("pubDate") or ""),
+    } for it in items[:limit]]
+
+
+def _plain(text: str | None) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text or "")).split())
+
+
+def _rss_feed(name: str, url: str, limit: int = 12) -> list:
+    try:
+        rows = fetch_rss(name, url, limit)
+    except SourceError as e:
+        print(f"[news] {e}")
         return []
-    return out
+    return [_mk(x["headline"], x["url"], x["source"], x["ts"], x["summary"]) for x in rows]
 
 
-# ── source: X / Twitter (free user-timeline endpoint) ────────────────────────────
+# ── source: X ───────────────────────────────────────────────────────────────────
 #
-# Uses GET /2/users/:id/tweets — available on the free X API tier.
-# Breaking-news sources + market-moving CEOs are all covered.
-# Handles with a None ID are resolved once via /2/users/by/username/:handle
-# and cached for 30 days, so no hard-coded guessing is needed.
+# Reads the timelines below through GET /2/users/:id/tweets. X meters reads and
+# may charge for them, so the timelines are read once an hour for the whole app,
+# and not again for six hours after X refuses.
 
+X_EVERY, X_REFUSED_FOR = 3600, 6 * 3600
+_X_POSTS, _X_REFUSED = "x:posts", "x:refused"
 _X_TOKEN_CACHE_ID = "__x_bearer_token__"
 _x_runtime = [None]
 
@@ -287,6 +247,8 @@ def _x_token() -> str:
 
 def _clear_news_cache() -> None:
     """Drop cached news so the next pull re-blends with the new source."""
+    store.cache_clear("x:posts")
+    store.cache_clear("x:refused")
     try:
         con = sqlite3.connect(DB_PATH)
         cur = con.cursor()
@@ -363,13 +325,13 @@ def set_x_token(token: str) -> dict:
                 st["message"] = "Token accepted (currently rate-limited)."
             elif r.status_code in (401, 403):
                 st["valid"] = False
-                st["message"] = "X token rejected (401/403). Verify the bearer token has v2 read access."
+                st["message"] = f"X refused the token ({r.status_code}). Copy it again, or check that your plan may read posts."
             else:
                 st["valid"] = None
                 st["message"] = f"Unexpected response from X ({r.status_code})."
-        except Exception as e:
+        except Exception:
             st["valid"] = None
-            st["message"] = f"Could not validate token: {e}"
+            st["message"] = "Could not reach X to check the token. It is saved."
     return st
 
 
@@ -377,44 +339,55 @@ def x_configured() -> bool:
     return bool(_x_token()) and REQUESTS_AVAILABLE
 
 
-def _x_social(limit: int = 20) -> list:
-    """
-    Pull recent tweets from breaking-news feeds + market-moving CEOs using the
-    free GET /2/users/:id/tweets endpoint (no paid search tier required).
-    Returns [] when no bearer token is configured.
-    """
-    if not x_configured():
-        return []
-    token = _x_token()
-    out = []
-    per_user = max(5, limit // max(len(_X_USER_IDS), 1))
-
+def fetch_x() -> list[dict]:
+    """[{headline, summary, url, source, ts}] from the followed accounts, or SourceError."""
+    posts = _cache_get(_X_POSTS, X_EVERY)
+    if posts is not None:
+        return posts
+    refused = _cache_get(_X_REFUSED, X_REFUSED_FOR)
+    if refused:
+        raise SourceError(refused)
+    token, posts, heard = _x_token(), [], False
     for handle, uid in _X_USER_IDS.items():
-        if uid is None:
-            uid = _resolve_user_id(handle, token)
+        uid = uid or _resolve_user_id(handle, token)
         if not uid:
             continue
         try:
             r = requests.get(
                 f"https://api.twitter.com/2/users/{uid}/tweets",
                 headers={"Authorization": f"Bearer {token}"},
-                params={"max_results": per_user, "tweet.fields": "created_at"},
+                params={"max_results": 5, "tweet.fields": "created_at"},
                 timeout=10,
             )
-            if r.status_code == 429:
-                break   # hit rate limit — return what we have so far
-            if r.status_code != 200:
-                continue
-            for t in r.json().get("data", []):
-                ts = _parse_iso(t.get("created_at", ""))
-                out.append(_mk(
-                    t.get("text", ""),
-                    "https://x.com/i/web/status/" + t.get("id", ""),
-                    "X", ts,
-                ))
-        except Exception:
+        except requests.RequestException:
+            raise SourceError("X could not be reached.") from None
+        if r.status_code in (401, 402, 403, 429):
+            reason = {401: "X refused the token (401). Copy it again in Keys.",
+                      429: "X says the plan's reads are used up (429)."}.get(
+                          r.status_code, f"X refused the request ({r.status_code}). This plan may not include reading posts.")
+            if not posts:
+                _cache_set(_X_REFUSED, reason)
+                raise SourceError(reason)
+            break
+        if r.status_code != 200:
             continue
-    return out
+        heard = True
+        for t in r.json().get("data") or []:
+            posts.append({"headline": _plain(t.get("text")), "summary": "", "source": "X", "ts": _parse_iso(t.get("created_at", "")),
+                          "url": f"https://x.com/i/web/status/{t.get('id', '')}"})
+    if not heard:
+        raise SourceError("X did not return any timeline.")
+    _cache_set(_X_POSTS, posts)
+    return posts
+
+
+def _x_social() -> list:
+    if not x_configured():
+        return []
+    try:
+        return [_mk(x["headline"], x["url"], "X", x["ts"]) for x in fetch_x()]
+    except SourceError:
+        return []
 
 
 # ── time parsing ─────────────────────────────────────────────────────────────────
@@ -466,11 +439,8 @@ def get_company_news(ticker: str, limit: int = 12) -> dict:
     items = []
     items += _finnhub_company(ticker)
     items += _reddit(ticker)
-    # Scan one RSS feed for ticker mentions (cheap, keyless extra coverage).
-    if RSS_FEEDS:
-        name, url = RSS_FEEDS[0]
-        items += _rss_feed(name, url, limit=6, match=ticker)
-    items += [i for i in _x_social() if ticker.lower() in i["headline"].lower()]
+    items += _rss_feed("Yahoo Finance", YAHOO_SYMBOL_FEED + quote_plus(ticker))
+    items += [i for i in _x_social() if ticker in lexicon.tickers_in(i["headline"], [ticker])]
 
     ranked = _dedupe_rank(items, limit)
     avg_sent = round(sum(i["sentiment"] for i in ranked) / len(ranked), 3) if ranked else 0.0
@@ -568,6 +538,5 @@ def status() -> dict:
         "reddit": REQUESTS_AVAILABLE,
         "x": x_configured(),
         "x_handles": list(_X_USER_IDS.keys()) if x_configured() else [],
-        "vader": VADER_AVAILABLE,
         "live_sources": _live_sources(),
     }

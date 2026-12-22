@@ -1,6 +1,6 @@
 """
 Unified alert engine — aggregates signals from regime, sentiment acceleration,
-whale blocks, and options sweeps into prioritized JARVIS alerts.
+whale blocks, and options sweeps into one prioritized list.
 """
 import json
 import sqlite3
@@ -28,7 +28,7 @@ def _priority_label(score: float, notional: float = 0) -> str:
 
 def generate_full_briefing() -> dict:
     """
-    Produce a complete JARVIS trading briefing combining all signal sources.
+    Produce a complete trading briefing combining all signal sources.
     This is the top-level function called by the Eel UI.
     """
     alerts = []
@@ -67,7 +67,7 @@ def generate_full_briefing() -> dict:
             "type": "WHALE_BLOCK",
             "priority": _priority_label(0.5, fa.get("size_usd", 0)),
             "title": f"WHALE BLOCK [{fa['direction'].upper()}]: {fa['ticker']} — {fa.get('size_usd', 0):,.0f} USD",
-            "body": _whale_body(fa, ripple),
+            "body": _whale_body(fa),
             "data": {**fa, "ripple": ripple},
             "timestamp": fa["alerted_at"],
         })
@@ -132,39 +132,27 @@ def _regime_priority(regime: dict) -> str:
 
 def _regime_body(regime: dict) -> str:
     c = regime["components"]
-    return (
-        f"Score: {regime['regime_score']:+.3f} | "
-        f"Tech Bias: {c['tech_bias']:+.3f} | "
-        f"News Sent: {c['news_sentiment']:+.3f} | "
-        f"Reddit Mom: {c['reddit_momentum']:+.3f} | "
-        f"VIX: {regime['vix_level']:.1f}\n"
-        f"Actions: {' • '.join(regime['actions'][:2])}"
-    )
+    bits = [f"Score {regime['regime_score']:+.2f}"]
+    for key, name in (("tech_bias", "technicals"), ("news_sentiment", "news"), ("reddit_momentum", "Reddit")):
+        if c.get(key) is not None:
+            bits.append(f"{name} {c[key]:+.2f}")
+    if regime.get("vix_level") is not None:
+        bits.append(f"VIX {regime['vix_level']:.1f}")
+    return ", ".join(bits) + ". " + ". ".join(regime["actions"][:2]) + "."
 
 
-def _whale_body(alert: dict, ripple: dict) -> str:
-    downstream = ", ".join(
-        r["sector_name"] for r in ripple.get("ripple_effects", [])
-    )
-    return (
-        f"Dark pool accumulation detected in {alert['ticker']}. "
-        f"Volume was {alert.get('details', {}).get('volume_ratio', '?')}× average "
-        f"with minimal price movement — institutional signature. "
-        f"Supply chain ripple: {downstream or 'none mapped'}."
-    )
+def _whale_body(alert: dict) -> str:
+    return (f"{alert['ticker']} traded {alert.get('details', {}).get('volume_ratio', '?')}x its average volume "
+            f"while the price barely moved, which can mean large blocks changing hands.")
 
 
 def _sweep_body(alert: dict) -> str:
     d = alert.get("details", {})
-    option_type = d.get("option_type", "option")
-    strike = d.get("strike", "?")
-    expiry = d.get("expiry", "?")
-    return (
-        f"Aggressive {option_type} sweep on {alert['ticker']} "
-        f"${strike} expiring {expiry}. "
-        f"Notional: ${alert.get('size_usd', 0):,.0f}. "
-        f"Insider positioning ahead of catalyst likely."
-    )
+    if not d.get("strike"):
+        return (f"{alert['ticker']} volume ran {d.get('volume_ratio', '?')}x its average. "
+                f"This is an estimate from share volume; no options feed is connected.")
+    return (f"Heavy {str(d.get('option_type') or 'option').lower()} buying in {alert['ticker']}: "
+            f"${d['strike']} strike, expiring {d.get('expiry', '?')}, about ${alert.get('size_usd') or 0:,.0f}.")
 
 
 def get_dca_candidates(regime: dict) -> list[dict]:
@@ -172,13 +160,13 @@ def get_dca_candidates(regime: dict) -> list[dict]:
     mode = regime.get("regime", "risk_on")
 
     dca_targets = {
-        "NVDA": {"name": "NVIDIA",              "rationale": "AI GPU monopoly — accumulate on dips"},
-        "AMD":  {"name": "AMD",                 "rationale": "AI GPU + data center chips at value"},
-        "TSM":  {"name": "TSMC",                "rationale": "Only leading-edge foundry globally"},
-        "ANET": {"name": "Arista Networks",     "rationale": "AI networking switching backbone"},
-        "CEG":  {"name": "Constellation Energy","rationale": "Nuclear baseload for AI data centers"},
-        "PLTR": {"name": "Palantir",            "rationale": "Government + enterprise AI platform"},
-        "ARM":  {"name": "ARM Holdings",        "rationale": "CPU IP for every AI edge device"},
+        "NVDA": {"name": "NVIDIA",              "rationale": "Leads AI chips"},
+        "AMD":  {"name": "AMD",                 "rationale": "AI and data center chips"},
+        "TSM":  {"name": "TSMC",                "rationale": "Makes most of the world's leading-edge chips"},
+        "ANET": {"name": "Arista Networks",     "rationale": "Switches inside AI data centers"},
+        "CEG":  {"name": "Constellation Energy","rationale": "Nuclear power for data centers"},
+        "PLTR": {"name": "Palantir",            "rationale": "AI software for government and business"},
+        "ARM":  {"name": "ARM Holdings",        "rationale": "Chip designs inside most phones and devices"},
     }
 
     results = []
