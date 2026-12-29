@@ -14,7 +14,7 @@ SECTOR_MAP = {
     "eda_chip_design": {
         "name": "EDA & Chip Design",
         "layer": "AI Hardware",
-        "tickers": ["ARM", "SNPS", "CDNS", "ANSS"],
+        "tickers": ["ARM", "SNPS", "CDNS"],
         "desc": "Electronic design automation and IP licensing",
     },
     "mfg_equipment": {
@@ -26,7 +26,7 @@ SECTOR_MAP = {
     "advanced_packaging": {
         "name": "Advanced Packaging (CoWoS)",
         "layer": "AI Hardware",
-        "tickers": ["AMKR", "ASX", "SPIL"],
+        "tickers": ["AMKR", "ASX"],
         "desc": "CoWoS/SoIC packaging for HBM and chiplet integration",
     },
     "hbm_memory": {

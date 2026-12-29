@@ -156,23 +156,23 @@ def _action_from_net(net: float, regime: str) -> str:
 def _build_signals(tech, sent, flow, fit, sent_label) -> list[str]:
     s = []
     if tech > 0.2:
-        s.append("Price above 21-EMA (uptrend)")
+        s.append("Price is above its 21-day average")
     elif tech < -0.2:
-        s.append("Price below 21-EMA (downtrend)")
+        s.append("Price is below its 21-day average")
     if flow > 0.2:
-        s.append("Bullish institutional flow detected")
+        s.append("Bullish flow")
     elif flow < -0.2:
-        s.append("Bearish institutional flow detected")
+        s.append("Bearish flow")
     if sent > 0.2:
-        s.append(f"Sentiment {sent_label.lower()}")
+        s.append(f"Sentiment is {sent_label.lower()}")
     elif sent < -0.2:
-        s.append(f"Sentiment {sent_label.lower()}")
+        s.append(f"Sentiment is {sent_label.lower()}")
     if fit > 0.1:
-        s.append("Strong fit for current market regime")
+        s.append("Fits the current regime")
     elif fit < -0.1:
-        s.append("Headwind from current market regime")
+        s.append("Goes against the current regime")
     if not s:
-        s.append("Mixed / neutral signals")
+        s.append("Signals are mixed")
     return s
 
 
@@ -332,13 +332,13 @@ def _ideas_for_side(pool: list[dict], bullish: bool, expiry: str,
     def _long(o):
         price, conv = o["price"], o["conviction"]
         if conv >= 55:
-            return _opt_idea(o, "Long " + opt_type.title(), opt_type,
+            return _opt_idea(o, "Long " + opt_type.lower(), opt_type,
                              _round_strike(price), expiry, price, bullish,
-                             "ATM — maximum directional exposure on a high-conviction signal")
+                             "At the money, the most direct way to follow a strong signal")
         otm = price * (1.05 if bullish else 0.95)
-        return _opt_idea(o, "Long " + opt_type.title(), opt_type,
+        return _opt_idea(o, "Long " + opt_type.lower(), opt_type,
                          _round_strike(otm), expiry, price, bullish,
-                         "~5% OTM — leveraged play on continuation")
+                         "About 5% out of the money: cheaper, but the move has to continue")
 
     def _debit(o):
         if o["conviction"] < 42:
@@ -346,15 +346,15 @@ def _ideas_for_side(pool: list[dict], bullish: bool, expiry: str,
         price = o["price"]
         long_k = _round_strike(price * (1.03 if bullish else 0.97))
         short_k = _round_strike(price * (1.12 if bullish else 0.88))
-        spread = "Call Debit Spread" if bullish else "Put Debit Spread"
+        spread = "Call debit spread" if bullish else "Put debit spread"
         return {
             "ticker": o["ticker"], "type": opt_type, "strategy": spread,
             "direction": "bullish" if bullish else "bearish",
             "strike": long_k, "short_strike": short_k,
             "expiry": far_expiry, "underlying_price": price,
             "conviction": o["conviction"], "sector": o["sector"],
-            "rationale": f"Defined-risk {spread.lower()}: buy ${long_k}, sell ${short_k}. "
-                         f"Caps cost and risk while keeping {('upside' if bullish else 'downside')} exposure.",
+            "rationale": f"Buy the ${long_k:g}, sell the ${short_k:g}. Costs less than the "
+                         f"{opt_type.lower()} alone and caps both the risk and the gain.",
             "signals": o["signals"],
             "breakeven": round(long_k + (1 if bullish else -1) * abs(short_k - long_k) * 0.4, 2),
             "contract": f"{o['ticker']} {far_expiry} ${long_k}/${short_k} {spread}",
@@ -366,14 +366,14 @@ def _ideas_for_side(pool: list[dict], bullish: bool, expiry: str,
         price = o["price"]
         if bullish:
             short_k, long_k = _round_strike(price * 0.95), _round_strike(price * 0.88)
-            strat = "Bull Put Credit Spread"
-            rationale = (f"Sell the ${short_k} put / buy the ${long_k} put for net credit. "
-                         f"Profits if {o['ticker']} holds above ${short_k}. Defined-risk income.")
+            strat = "Bull put spread"
+            rationale = (f"You are paid up front and keep it if {o['ticker']} stays above ${short_k:g}. "
+                         f"The ${long_k:g} put caps the loss.")
         else:
             short_k, long_k = _round_strike(price * 1.05), _round_strike(price * 1.12)
-            strat = "Bear Call Credit Spread"
-            rationale = (f"Sell the ${short_k} call / buy the ${long_k} call for net credit. "
-                         f"Profits if {o['ticker']} stays below ${short_k}. Defined-risk income.")
+            strat = "Bear call spread"
+            rationale = (f"You are paid up front and keep it if {o['ticker']} stays below ${short_k:g}. "
+                         f"The ${long_k:g} call caps the loss.")
         return {
             "ticker": o["ticker"], "type": "PUT" if bullish else "CALL", "strategy": strat,
             "direction": "bullish" if bullish else "bearish",
@@ -392,21 +392,20 @@ def _ideas_for_side(pool: list[dict], bullish: bool, expiry: str,
         if bullish:
             csp_k = _round_strike(price * 0.95)
             return {
-                "ticker": o["ticker"], "type": "PUT", "strategy": "Cash-Secured Put",
+                "ticker": o["ticker"], "type": "PUT", "strategy": "Cash-secured put",
                 "direction": "bullish", "strike": csp_k, "expiry": expiry,
                 "underlying_price": price, "conviction": o["conviction"], "sector": o["sector"],
-                "rationale": f"Sell the ${csp_k} put to collect premium and get paid to "
-                             f"potentially buy {o['ticker']} ~5% lower. Bullish/neutral income play.",
+                "rationale": f"You are paid to wait, and agree to buy {o['ticker']} at ${csp_k:g}, "
+                             f"about 5% lower.",
                 "signals": o["signals"], "breakeven": csp_k,
                 "contract": f"{o['ticker']} {expiry} ${csp_k} PUT (short)",
             }
         hedge_k = _round_strike(price * 0.97)
         return {
-            "ticker": o["ticker"], "type": "PUT", "strategy": "Protective Put",
+            "ticker": o["ticker"], "type": "PUT", "strategy": "Protective put",
             "direction": "bearish", "strike": hedge_k, "expiry": far_expiry,
             "underlying_price": price, "conviction": o["conviction"], "sector": o["sector"],
-            "rationale": f"Buy the ${hedge_k} put to hedge downside / express a bearish "
-                         f"lean on {o['ticker']}. Caps loss while keeping optionality.",
+            "rationale": f"Protects shares you own below ${hedge_k:g}, or bets on a drop with a known cost.",
             "signals": o["signals"], "breakeven": round(hedge_k - price * 0.03, 2),
             "contract": f"{o['ticker']} {far_expiry} ${hedge_k} PUT (protective)",
         }
@@ -437,29 +436,23 @@ def _opt_idea(o, strategy, opt_type, strike, expiry, price, bullish, note):
         "direction": "bullish" if bullish else "bearish",
         "strike": strike, "expiry": expiry, "underlying_price": price,
         "conviction": o["conviction"], "sector": o["sector"],
-        "rationale": f"{note}. {_options_rationale(o, opt_type)}",
+        "rationale": f"{note}. {_options_rationale(o)}",
         "signals": o["signals"],
         "breakeven": breakeven,
         "contract": f"{o['ticker']} {expiry} ${strike} {opt_type}",
     }
 
 
-def _options_rationale(opp: dict, opt_type: str) -> str:
+def _options_rationale(opp: dict) -> str:
     c = opp["components"]
     drivers = []
     if abs(c["flow"]) > 0.2:
-        drivers.append("institutional flow")
+        drivers.append("flow")
     if abs(c["technical"]) > 0.2:
         drivers.append("trend")
     if abs(c["sentiment"]) > 0.2:
         drivers.append("sentiment")
-    driver_str = ", ".join(drivers) if drivers else "composite signal"
-    direction = "upside" if opt_type == "CALL" else "downside"
-    return (
-        f"{opp['conviction']}% conviction {direction} on {opp['ticker']} "
-        f"driven by {driver_str}. {opp['action']} signal in "
-        f"{opp['sector'] or 'its sector'}."
-    )
+    return f"The signal comes from {' and '.join(drivers)}." if drivers else "The signal is a blend of small ones."
 
 
 # ── Per-sector heat map data ──────────────────────────────────────────────────

@@ -9,3 +9,11 @@ __pycache__/
 
 # JARVIS Chrome profile
 .jarvis-chrome/
+
+# Secrets and local caches
+.env
+.env.*
+jarvis.db-wal
+jarvis.db-shm
+voice_cache/
+watchlist.txt

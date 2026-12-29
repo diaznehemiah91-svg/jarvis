@@ -1,0 +1,182 @@
+/* LA CENTRAL SRT: shared tokens and parts for the command center and the widget.
+
+   The look starts from Earth at night: true black, and the gold of city lights
+   seen from orbit. Gold is the brand and never means profit or loss. Green,
+   coral and cyan keep their trading meanings. Saira's width axis does the work
+   a second typeface would: stretched for the name and big figures, condensed
+   for dense rows. */
+
+@font-face {
+  font-family: 'Saira';
+  src: url('/shared/fonts/saira-var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  --void: #000;
+  --deck: #0b0c0e;
+  --deck-2: #14161a;
+  --deck-3: #1d2025;
+  --glass: rgba(8, 9, 11, .82);
+  --edge: rgba(255, 214, 153, .13);
+  --edge-2: rgba(255, 214, 153, .30);
+
+  --ink: #f5f0e7;
+  --ink-2: #b8b1a4;
+  --ink-3: #8f887c;
+
+  --gold: #ffc46b;
+  --gold-deep: #a8762f;
+  --gold-wash: rgba(255, 196, 107, .11);
+
+  --bull: #00e676;
+  --bear: #ff5252;
+  --sys: #00e5ff;
+  --flat: #c8c1b3;
+  --bull-wash: rgba(0, 230, 118, .13);
+  --bear-wash: rgba(255, 82, 82, .14);
+  --sys-wash: rgba(0, 229, 255, .12);
+
+  /* The two voices being compared */
+  --news: #f5f0e7;
+  --room: #a3aaff;
+
+  --font: 'Saira', 'Segoe UI', system-ui, sans-serif;
+  --wide: 125%;
+  --tight: 75%;
+
+  --t-xs: 12px;
+  --t-sm: 13px;
+  --t-md: 15px;
+  --t-lg: 19px;
+  --t-xl: 28px;
+  --t-2xl: 44px;
+
+  --r: 4px;
+  --r-lg: 10px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--void);
+  color: var(--ink);
+  font: 400 var(--t-md)/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, p { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--gold); }
+svg.ico { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.25em; }
+[hidden] { display: none !important; }
+
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: var(--r); }
+
+::selection { background: var(--gold); color: #1a1206; }
+* { scrollbar-width: thin; scrollbar-color: var(--deck-3) transparent; }
+
+.wide { font-stretch: var(--wide); }
+.tight { font-stretch: var(--tight); }
+.dim { color: var(--ink-2); }
+.faint { color: var(--ink-3); }
+.bull { color: var(--bull); }
+.bear { color: var(--bear); }
+.flat { color: var(--flat); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Name ─────────────────────────────────────────────────────────────── */
+.wordmark {
+  display: inline-flex; align-items: baseline; gap: .42em;
+  font-weight: 650; font-stretch: var(--wide); line-height: 1; white-space: nowrap;
+  color: var(--ink); text-decoration: none;
+}
+.wordmark b { font-weight: 400; font-stretch: var(--tight); color: var(--gold); }
+
+/* ── Buttons, chips, fields ───────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; padding: 0 14px; border-radius: var(--r);
+  background: var(--deck-2); border: 1px solid var(--edge); color: var(--ink);
+  font-size: var(--t-sm); font-weight: 550; text-decoration: none;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.btn:hover { background: var(--deck-3); border-color: var(--edge-2); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--gold); border-color: var(--gold); color: #1c1305; }
+.btn.primary:hover { background: #ffd18a; }
+.btn.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
+.btn.quiet:hover { background: var(--deck-2); color: var(--ink); }
+.btn.icon { width: 38px; padding: 0; }
+.btn[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+
+.chip {
+  min-height: 32px; padding: 0 12px; border-radius: var(--r);
+  background: transparent; border: 1px solid var(--edge); color: var(--ink-2);
+  font-size: var(--t-sm); font-weight: 500;
+}
+.chip:hover { color: var(--ink); border-color: var(--edge-2); }
+.chip.active, .chip[aria-selected="true"], .chip[aria-pressed="true"] { background: var(--gold-wash); border-color: var(--gold); color: var(--gold); }
+
+.field {
+  width: 100%; min-height: 40px; padding: 8px 12px; border-radius: var(--r);
+  background: var(--void); border: 1px solid var(--edge-2); color: var(--ink); font-size: var(--t-md);
+}
+.field::placeholder { color: var(--ink-3); }
+.field:focus { outline: 2px solid var(--gold); outline-offset: 0; border-color: transparent; }
+textarea.field { min-height: 88px; resize: vertical; line-height: 1.5; }
+
+/* ── Status dot: shape and word carry the meaning, color supports it ──── */
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dot.live { background: var(--bull); box-shadow: 0 0 0 3px var(--bull-wash); }
+.dot.waiting, .dot.saved { background: var(--gold); }
+.dot.error { background: var(--bear); border-radius: 1px; }
+.dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+
+/* ── The split: news against the room on one scale ────────────────────── */
+.split { --h: 30px; position: relative; padding-top: 2px; }
+.split-track {
+  position: relative; height: var(--h);
+  background:
+    linear-gradient(var(--edge-2), var(--edge-2)) 50% 50% / 1px 100% no-repeat,
+    linear-gradient(90deg, rgba(255, 82, 82, .42), rgba(255, 82, 82, .05) 44%, rgba(0, 230, 118, .05) 56%, rgba(0, 230, 118, .42)) 0 50% / 100% 3px no-repeat;
+}
+.split-gap {
+  position: absolute; top: 50%; height: 9px; transform: translateY(-50%);
+  background: repeating-linear-gradient(115deg, var(--gold) 0 2px, transparent 2px 5px);
+  opacity: .85; transition: left .8s var(--ease), width .8s var(--ease);
+}
+.split-mark {
+  position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px;
+  transition: left .8s var(--ease); box-shadow: 0 0 0 3px var(--void);
+}
+.split-mark.news { background: var(--news); transform: rotate(45deg) scale(.86); }
+.split-mark.room { background: var(--room); border-radius: 50%; }
+.split-ends { display: flex; justify-content: space-between; font-size: var(--t-xs); color: var(--ink-3); }
+.split.small { --h: 14px; padding: 0; }
+.split.small .split-mark { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; box-shadow: 0 0 0 2px var(--deck); }
+.split.small .split-gap { height: 5px; }
+
+.key { display: inline-block; width: 10px; height: 10px; flex: none; }
+.key.news { background: var(--news); transform: rotate(45deg) scale(.8); }
+.key.room { background: var(--room); border-radius: 50%; }
+
+/* ── Empty and loading states ─────────────────────────────────────────── */
+.empty { padding: 14px 0; color: var(--ink-2); font-size: var(--t-sm); line-height: 1.55; }
+.empty strong { display: block; color: var(--ink); font-size: var(--t-md); font-weight: 600; margin-bottom: 2px; }
+.empty .btn { margin-top: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

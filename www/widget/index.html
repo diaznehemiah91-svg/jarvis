@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LA CENTRAL SRT</title>
+  <meta name="description" content="See where the news and your Discord room agree or split.">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="/widget/manifest.webmanifest">
+  <link rel="icon" href="/shared/icons/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/shared/fonts/saira-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/shared/central.css">
+  <link rel="stylesheet" href="/widget/widget.css">
+</head>
+<body>
+
+<!-- Everything inside #widget moves into the floating window and back, so it is one live copy. -->
+<main id="widget">
+  <!-- City lights sit in the red channel of the night photo. This keeps them, in gold, on black. -->
+  <svg width="0" height="0" aria-hidden="true" focusable="false">
+    <filter id="lights" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feColorMatrix result="lit" values="3.4 .22 -.9 0 -.05  2.6 .24 -.62 0 -.045  1.5 .28 -.3 0 -.03  0 0 0 1 0"/>
+      <feGaussianBlur stdDeviation="2"/>
+      <feComposite in="lit" operator="arithmetic" k2="1.15" k3="1"/>
+    </filter>
+  </svg>
+
+  <div class="deck">
+    <header class="top">
+      <i class="sky" aria-hidden="true"></i>
+      <h1><a class="wordmark" href="/command/index.html" target="la-central" title="Open the command center">LA CENTRAL <b>SRT</b></a></h1>
+      <div class="tools">
+        <button class="tool" type="button" data-do="install" id="install" hidden>Install</button>
+        <button class="tool" type="button" data-do="listen" id="listen" hidden></button>
+        <button class="tool" type="button" data-do="mute" id="mute" hidden></button>
+        <button class="tool" type="button" data-do="float" id="float"></button>
+      </div>
+      <p class="session" id="session"></p>
+    </header>
+
+    <section class="hero" id="hero" aria-label="The news against your room"></section>
+
+    <div class="fan" id="fan">
+      <svg class="lines" id="lines" aria-hidden="true" focusable="false"></svg>
+      <div class="tabs" role="tablist" aria-label="Feeds">
+        <button role="tab" type="button" data-do="tab" data-tab="splits" id="tab-splits" aria-controls="p-splits">Splits</button>
+        <button role="tab" type="button" data-do="tab" data-tab="news" id="tab-news" aria-controls="p-news">Headlines<b class="count" id="count-news"></b></button>
+        <button role="tab" type="button" data-do="tab" data-tab="watch" id="tab-watch" aria-controls="p-watch">Watchlist</button>
+        <button role="tab" type="button" data-do="tab" data-tab="room" id="tab-room" aria-controls="p-room">Room</button>
+      </div>
+    </div>
+
+    <div class="panels">
+      <section class="panel" role="tabpanel" id="p-splits" aria-labelledby="tab-splits" hidden></section>
+      <section class="panel" role="tabpanel" id="p-news" aria-labelledby="tab-news" hidden></section>
+      <section class="panel" role="tabpanel" id="p-watch" aria-labelledby="tab-watch" hidden>
+        <div class="bar" id="lists" hidden>
+          <label class="sr-only" for="list">Watchlist</label>
+          <select class="field pick" id="list"></select>
+        </div>
+        <div id="quotes"></div>
+      </section>
+      <section class="panel talk" role="tabpanel" id="p-room" aria-labelledby="tab-room" hidden>
+        <div class="talk-log" id="log"></div>
+        <form class="send" id="send" hidden>
+          <label class="sr-only" for="text">Message to Discord</label>
+          <textarea class="field" id="text" rows="1" maxlength="1900" placeholder="Message your room"></textarea>
+          <button class="btn primary icon" type="submit" id="go" aria-label="Send to Discord" title="Send to Discord"></button>
+          <p class="sent" id="sent" role="status"></p>
+        </form>
+      </section>
+    </div>
+
+    <footer class="agent" id="agent"></footer>
+  </div>
+
+  <p class="say" id="say" role="status"></p>
+</main>
+
+<section id="away" hidden>
+  <p class="wordmark">LA CENTRAL <b>SRT</b></p>
+  <h2>Floating on top of your other windows</h2>
+  <p class="dim">Keep this tab open. Closing it closes the floating window too.</p>
+  <button class="btn primary" type="button" id="back">Bring it back here</button>
+</section>
+
+<script src="/shared/central.js"></script>
+<script src="/shared/voice.js"></script>
+<script src="/widget/widget.js"></script>
+</body>
+</html>

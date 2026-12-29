@@ -1,0 +1,20 @@
+{
+  "id": "/widget/index.html",
+  "name": "LA CENTRAL SRT",
+  "short_name": "LA CENTRAL",
+  "description": "See where the news and your Discord room agree or split.",
+  "lang": "en",
+  "start_url": "/widget/index.html",
+  "scope": "/widget/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "categories": ["finance", "news"],
+  "icons": [
+    { "src": "/shared/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/shared/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/shared/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/shared/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/shared/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

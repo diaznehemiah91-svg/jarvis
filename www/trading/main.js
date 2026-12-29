@@ -1,4 +1,5 @@
-/* ── JARVIS Institutional Flow Tracker — Dashboard JS ── */
+/* LA CENTRAL SRT flow tracker (the lighter, older dashboard) */
+const signed = (v) => (v == null ? 'n/a' : (v > 0 ? '+' : '') + v.toFixed(3));
 
 let allAlerts = [];
 let activeTab = 'all';
@@ -128,13 +129,13 @@ async function loadRegime() {
   label.style.color = r.regime_color;
 
   document.getElementById('pillTech').textContent =
-    `TECH BIAS: ${(r.components.tech_bias > 0 ? '+' : '')}${r.components.tech_bias.toFixed(3)}`;
+    `TECH BIAS: ${signed(r.components.tech_bias)}`;
   document.getElementById('pillNews').textContent =
-    `NEWS SENT: ${(r.components.news_sentiment > 0 ? '+' : '')}${r.components.news_sentiment.toFixed(3)}`;
+    `NEWS SENT: ${signed(r.components.news_sentiment)}`;
   document.getElementById('pillReddit').textContent =
-    `REDDIT MOM: ${(r.components.reddit_momentum > 0 ? '+' : '')}${r.components.reddit_momentum.toFixed(3)}`;
+    `REDDIT MOM: ${signed(r.components.reddit_momentum)}`;
   document.getElementById('pillVIX').textContent =
-    `VIX: ${r.vix_level.toFixed(1)}`;
+    `VIX: ${r.vix_level == null ? 'n/a' : r.vix_level.toFixed(1)}`;
 
   actions.innerHTML = r.actions.map((a, i) =>
     `<span style="color:${r.regime_color}">▸</span> ${a}${i < r.actions.length - 1 ? '<br>' : ''}`

@@ -1,24 +1,13 @@
 """
-Sentiment engine — ingests Reddit and news headlines, scores them with VADER
-(and optionally FinBERT), tracks mention acceleration, and persists results.
-
-Pipeline:
-  [Reddit PRAW / mock] → VADER/FinBERT → score → SQLite
-  [News RSS / Alpha Vantage] → VADER/FinBERT → score → SQLite
+Per-ticker sentiment for the regime and the idea ranking: company headlines from
+Finnhub or Alpha Vantage, and Reddit posts, scored with lexicon.py and stored in
+SQLite with their mention counts.
 """
 import json
-import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
 from typing import Optional
-
-# VADER sentiment (lightweight, no GPU)
-try:
-    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-    VADER_AVAILABLE = True
-except ImportError:
-    VADER_AVAILABLE = False
 
 # Reddit via PRAW (optional)
 try:
@@ -34,6 +23,8 @@ try:
 except ImportError:
     REQUESTS_AVAILABLE = False
 
+from engine.trading import lexicon
+from engine.trading.market_data import live_source_configured
 from engine.trading.tickers import get_all_tickers, SECTOR_MAP
 
 DB_PATH = "jarvis.db"
@@ -103,26 +94,19 @@ def _log_mention(ticker: str, source: str, count: int,
 
 # ── Scoring primitives ────────────────────────────────────────────────────────
 
-def _vader_score(text: str) -> float:
-    """Return compound VADER score in [-1, +1]."""
-    if not VADER_AVAILABLE or not text:
-        return 0.0
-    analyzer = SentimentIntensityAnalyzer()
-    return analyzer.polarity_scores(text)["compound"]
+def _score_headlines(items: list[tuple[str, str]]) -> float:
+    """Mean score of (title, summary) pairs."""
+    return sum(lexicon.headline_score(*x)[0] for x in items) / len(items) if items else 0.0
 
 
-def _score_texts(texts: list[str]) -> float:
-    """Average compound score for a list of text snippets."""
-    if not texts:
-        return 0.0
-    scores = [_vader_score(t) for t in texts]
-    return sum(scores) / len(scores)
+def _score_posts(texts: list[str]) -> float:
+    """Posts without a market opinion are left out, not counted as neutral."""
+    scores = [s for s in map(lexicon.room_score, texts) if s is not None]
+    return sum(scores) / len(scores) if scores else 0.0
 
 
 def _extract_tickers(text: str, watchlist: list[str]) -> list[str]:
-    """Find any watchlist tickers mentioned in text."""
-    text_upper = text.upper()
-    return [t for t in watchlist if re.search(r'\b' + t + r'\b', text_upper)]
+    return [t for t in lexicon.tickers_in(text, watchlist) if t in watchlist]
 
 
 # ── Reddit ingestion ──────────────────────────────────────────────────────────
@@ -130,7 +114,7 @@ def _extract_tickers(text: str, watchlist: list[str]) -> list[str]:
 def score_reddit(
     reddit_client_id: str = "",
     reddit_secret: str = "",
-    reddit_user_agent: str = "jarvis-flow-tracker/1.0",
+    reddit_user_agent: str = "market-dashboard/1.0",
     post_limit: int = 100,
 ) -> dict:
     """
@@ -157,9 +141,13 @@ def score_reddit(
         except Exception as e:
             print(f"[reddit] PRAW error: {e}")
 
-    # --- mock path: generate synthetic mention data for demo ---
+    # No Reddit login: stay silent once a real feed is connected. Invented posts
+    # are only for the simulated demo, and are stored under their own name.
+    source = "reddit"
     if not posts:
-        posts = _mock_reddit_posts(watchlist)
+        if live_source_configured():
+            return {}
+        posts, source = _mock_reddit_posts(watchlist), "reddit_sim"
 
     ticker_texts: dict[str, list[str]] = {t: [] for t in watchlist}
     for post in posts:
@@ -170,10 +158,10 @@ def score_reddit(
     for ticker, texts in ticker_texts.items():
         if not texts:
             continue
-        score = _score_texts(texts)
+        score = _score_posts(texts)
         count = len(texts)
-        accel = _log_mention(ticker, "reddit", count, window_start, window_end)
-        _save_score(ticker, "ticker", "reddit", score, count, accel)
+        accel = _log_mention(ticker, source, count, window_start, window_end)
+        _save_score(ticker, "ticker", source, score, count, accel)
         results[ticker] = {
             "score": round(score, 4),
             "mention_count": count,
@@ -216,7 +204,7 @@ NEWS_SOURCES = [
 
 def score_news(alpha_vantage_key: str = "") -> dict:
     """
-    Fetch news headlines for each ticker, score via VADER.
+    Fetch news headlines for each ticker and score them.
 
     Source priority:
       1. Finnhub /company-news (free tier) — real headlines
@@ -225,19 +213,20 @@ def score_news(alpha_vantage_key: str = "") -> dict:
     """
     watchlist = get_all_tickers()
     results = {}
+    source = "news"
 
     from engine.trading import finnhub_client as finnhub
     if finnhub.is_configured():
         results = _score_finnhub_news(watchlist, finnhub)
     elif alpha_vantage_key and REQUESTS_AVAILABLE:
         results = _score_alpha_vantage_news(watchlist, alpha_vantage_key)
-    else:
-        results = _mock_news_scores(watchlist)
+    elif not live_source_configured():
+        results, source = _mock_news_scores(watchlist), "news_sim"
 
     # Persist
     for ticker, data in results.items():
         _save_score(
-            ticker, "ticker", "news",
+            ticker, "ticker", source,
             data["score"], data.get("article_count", 0), 0.0,
         )
 
@@ -245,20 +234,14 @@ def score_news(alpha_vantage_key: str = "") -> dict:
 
 
 def _score_finnhub_news(watchlist: list[str], finnhub) -> dict:
-    """Score real company-news headlines from Finnhub via VADER."""
+    """Score real company-news headlines from Finnhub."""
     results = {}
     for ticker in watchlist:
         articles = finnhub.get_company_news(ticker, days=7)
         if not articles:
-            # Keep a neutral entry so the ticker still appears
-            results[ticker] = {"score": 0.0, "article_count": 0}
             continue
-        headlines = [
-            (a.get("headline", "") + " " + a.get("summary", ""))
-            for a in articles[:25]
-        ]
-        score = _score_texts(headlines)
-        results[ticker] = {"score": round(score, 4), "article_count": len(headlines)}
+        headlines = [(a.get("headline") or "", a.get("summary") or "") for a in articles[:25]]
+        results[ticker] = {"score": round(_score_headlines(headlines), 4), "article_count": len(headlines)}
     return results
 
 
@@ -275,10 +258,8 @@ def _score_alpha_vantage_news(watchlist: list[str], api_key: str) -> dict:
             }, timeout=10)
             data = resp.json()
             feed = data.get("feed", [])
-            headlines = [item.get("title", "") + " " + item.get("summary", "")
-                         for item in feed]
-            score = _score_texts(headlines)
-            results[ticker] = {"score": round(score, 4), "article_count": len(headlines)}
+            headlines = [(item.get("title") or "", item.get("summary") or "") for item in feed]
+            results[ticker] = {"score": round(_score_headlines(headlines), 4), "article_count": len(headlines)}
             time.sleep(0.5)  # respect rate limits
         except Exception as e:
             print(f"[news] Alpha Vantage error for {ticker}: {e}")
@@ -297,40 +278,29 @@ def _mock_news_scores(watchlist: list[str]) -> dict:
 # ── Aggregate sentiment ───────────────────────────────────────────────────────
 
 def get_aggregate_sentiment(ticker: str, lookback_hours: int = 24) -> dict:
-    """Load latest reddit + news scores for a ticker and combine them."""
-    cutoff = (datetime.now() - timedelta(hours=lookback_hours)).isoformat()
+    """
+    Latest news and Reddit scores for a ticker, combined 60/40. A source with
+    nothing to say is left out instead of counting as neutral.
+    """
+    real = live_source_configured()
+    names = {"news": "news", "reddit": "reddit"} if real else {"news_sim": "news", "reddit_sim": "reddit"}
     con = _con()
-    cur = con.cursor()
-    cur.execute(
-        """
-        SELECT source, score, mention_count, acceleration, scored_at
-        FROM sentiment_scores
-        WHERE target=? AND scored_at >= ?
-        ORDER BY scored_at DESC
-        """,
-        (ticker, cutoff),
-    )
-    rows = cur.fetchall()
+    rows = con.execute(
+        "SELECT source, AVG(score) FROM sentiment_scores "
+        "WHERE target=? AND scored_at >= datetime('now', ?) GROUP BY source",
+        (ticker, f"-{int(lookback_hours)} hours")).fetchall()
     con.close()
-
-    reddit_scores, news_scores = [], []
-    for source, score, _, _, _ in rows:
-        if source == "reddit":
-            reddit_scores.append(score)
-        elif source == "news":
-            news_scores.append(score)
-
-    reddit_avg = (sum(reddit_scores) / len(reddit_scores)) if reddit_scores else 0.0
-    news_avg = (sum(news_scores) / len(news_scores)) if news_scores else 0.0
-
-    # Weighted: news 60%, reddit 40%
-    combined = reddit_avg * 0.4 + news_avg * 0.6
+    avg = {names[s]: v for s, v in rows if s in names}
+    weights = {"news": 0.6, "reddit": 0.4}
+    total = sum(weights[k] for k in avg)
+    combined = sum(avg[k] * weights[k] for k in avg) / total if total else 0.0
     return {
         "ticker": ticker,
-        "reddit_score": round(reddit_avg, 4),
-        "news_score": round(news_avg, 4),
+        "reddit_score": round(avg["reddit"], 4) if "reddit" in avg else None,
+        "news_score": round(avg["news"], 4) if "news" in avg else None,
         "combined_score": round(combined, 4),
-        "label": _label(combined),
+        "label": _label(combined) if avg else "No data",
+        "simulated": not real,
     }
 
 
@@ -370,17 +340,17 @@ def _label(score: float) -> str:
 
 def get_acceleration_alerts(threshold_pct: float = 200.0) -> list[dict]:
     """Return tickers with mention spikes above threshold in the last 3h."""
-    cutoff = (datetime.now() - timedelta(hours=3)).isoformat()
     con = _con()
     cur = con.cursor()
     cur.execute(
         """
         SELECT ticker, source, mention_count, prev_count, pct_change, logged_at
         FROM mention_log
-        WHERE pct_change >= ? AND logged_at >= ?
+        WHERE pct_change >= ? AND prev_count >= 3 AND source NOT LIKE '%_sim'
+          AND logged_at >= datetime('now', '-3 hours')
         ORDER BY pct_change DESC
         """,
-        (threshold_pct, cutoff),
+        (threshold_pct,),
     )
     rows = cur.fetchall()
     con.close()

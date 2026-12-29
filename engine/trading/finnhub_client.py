@@ -17,6 +17,7 @@ Docs: https://finnhub.io/docs/api
 """
 import json
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
@@ -37,7 +38,7 @@ _MIN_INTERVAL = 1.05
 _last_call = [0.0]
 
 # TTLs (seconds)
-TTL_QUOTE = 60
+TTL_QUOTE = 15
 TTL_RECOMMENDATION = 12 * 3600
 TTL_NEWS = 2 * 3600
 TTL_INSIDER = 12 * 3600
@@ -108,10 +109,10 @@ def set_key(key: str) -> dict:
             st["valid"] = bool(ok)
             if r.status_code == 401 or r.status_code == 403:
                 st["valid"] = False
-                st["message"] = "Key rejected by Finnhub (401/403)."
-        except Exception as e:
+                st["message"] = "Finnhub refused this key. Copy it again from finnhub.io."
+        except Exception:
             st["valid"] = None
-            st["message"] = f"Could not validate key: {e}"
+            st["message"] = "Could not reach Finnhub to check the key. It is saved."
     return st
 
 
@@ -139,8 +140,9 @@ def _cache_get(cache_key: str, ttl: int):
         if not row:
             return None
         payload, fetched_at = row
-        ts = datetime.fromisoformat(fetched_at)
-        if datetime.now() - ts > timedelta(seconds=ttl):
+        age = datetime.now() - datetime.fromisoformat(fetched_at)
+        # Negative age = legacy row stamped in UTC; treat as stale.
+        if age < timedelta(0) or age > timedelta(seconds=ttl):
             return None
         return json.loads(payload)
     except Exception:
@@ -154,11 +156,11 @@ def _cache_set(cache_key: str, value) -> None:
         cur.execute(
             """
             INSERT INTO api_cache (cache_key, payload, fetched_at)
-            VALUES (?, ?, datetime('now'))
+            VALUES (?, ?, ?)
             ON CONFLICT(cache_key) DO UPDATE SET
-                payload=excluded.payload, fetched_at=datetime('now')
+                payload=excluded.payload, fetched_at=excluded.fetched_at
             """,
-            (cache_key, json.dumps(value)),
+            (cache_key, json.dumps(value), datetime.now().isoformat()),
         )
         con.commit()
         con.close()
@@ -168,20 +170,25 @@ def _cache_set(cache_key: str, value) -> None:
 
 # ── Core GET ──────────────────────────────────────────────────────────────────
 
+_throttle_lock = threading.Lock()
+
+
 def _throttle():
-    dt = time.time() - _last_call[0]
-    if dt < _MIN_INTERVAL:
-        time.sleep(_MIN_INTERVAL - dt)
-    _last_call[0] = time.time()
+    # Several threads share one 60-calls-a-minute allowance.
+    with _throttle_lock:
+        dt = time.time() - _last_call[0]
+        if dt < _MIN_INTERVAL:
+            time.sleep(_MIN_INTERVAL - dt)
+        _last_call[0] = time.time()
 
 
-def _get(path: str, params: dict, ttl: int):
+def _get(path: str, params: dict, ttl: int, cached_only: bool = False):
     cache_key = path + "?" + urlencode(sorted(params.items()))
     cached = _cache_get(cache_key, ttl)
     if cached is not None:
         return cached
 
-    if not is_configured():
+    if cached_only or not is_configured():
         return None
 
     try:
@@ -198,7 +205,7 @@ def _get(path: str, params: dict, ttl: int):
         _cache_set(cache_key, data)
         return data
     except Exception as e:
-        print(f"[finnhub] {path} error: {e}")
+        print(f"[finnhub] {path} failed: {type(e).__name__}")      # the message would contain the key
         return None
 
 
@@ -212,9 +219,9 @@ def get_quote(ticker: str) -> dict | None:
     return d
 
 
-def get_recommendation(ticker: str) -> list | None:
+def get_recommendation(ticker: str, cached_only: bool = False) -> list | None:
     """Analyst recommendation trends (latest first)."""
-    return _get("/stock/recommendation", {"symbol": ticker}, TTL_RECOMMENDATION)
+    return _get("/stock/recommendation", {"symbol": ticker}, TTL_RECOMMENDATION, cached_only)
 
 
 def get_company_news(ticker: str, days: int = 7) -> list | None:
@@ -257,12 +264,12 @@ def company_profile(ticker: str) -> dict | None:
 
 # ── Derived signals ───────────────────────────────────────────────────────────
 
-def analyst_bias(ticker: str) -> float | None:
+def analyst_bias(ticker: str, cached_only: bool = False) -> float | None:
     """
     Convert analyst recommendation counts into a bias in [-1, +1]:
       strongBuy=+1, buy=+0.5, hold=0, sell=-0.5, strongSell=-1
     """
-    recs = get_recommendation(ticker)
+    recs = get_recommendation(ticker, cached_only)
     if not recs:
         return None
     r = recs[0]  # most recent period

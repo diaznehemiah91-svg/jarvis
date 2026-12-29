@@ -26,7 +26,7 @@ try:
 except ImportError:
     REQUESTS_AVAILABLE = False
 
-from engine.trading.market_data import fetch_ticker_data
+from engine.trading.market_data import fetch_ticker_data, live_source_configured
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers, get_sector_for_ticker
 
 DB_PATH = "jarvis.db"
@@ -48,6 +48,14 @@ def _save_alert(ticker: str, alert_type: str, direction: str,
                 size_usd: float, details: dict, sector_key: Optional[str] = None) -> int:
     con = _con()
     cur = con.cursor()
+    # The same print is found again on every scan; store it once.
+    cur.execute(
+        "SELECT id FROM flow_alerts WHERE ticker=? AND alert_type=? AND direction=? AND ABS(size_usd - ?) < 1 "
+        "AND alerted_at >= datetime('now', '-72 hours') LIMIT 1", (ticker, alert_type, direction, size_usd))
+    known = cur.fetchone()
+    if known:
+        con.close()
+        return known[0]
     cur.execute(
         """
         INSERT INTO flow_alerts
@@ -111,6 +119,7 @@ def detect_whale_blocks(tickers: Optional[list[str]] = None) -> list[dict]:
                 "volume_ratio": round(vol_ratio, 2),
                 "price_change_pct": round(price_change * 100, 3),
                 "intraday_range_pct": round(intraday_range * 100, 3),
+                "src": latest.get("src"),
             }
             aid = _save_alert(ticker, "whale_block", direction, notional, details)
             alerts.append({
@@ -171,6 +180,7 @@ def _sweeps_from_unusual_whales(tickers: list[str], api_key: str) -> list[dict]:
                 "volume": item.get("volume"),
                 "open_interest": item.get("open_interest"),
                 "implied_volatility": item.get("implied_volatility"),
+                "src": "unusual_whales",
             }
             aid = _save_alert(ticker, "options_sweep", direction, notional, details)
             alerts.append({
@@ -215,7 +225,7 @@ def _sweeps_from_tradier(tickers: list[str], token: str) -> list[dict]:
                     "strike": opt.get("strike"),
                     "expiry": opt.get("expiration_date"),
                     "option_type": opt.get("option_type"),
-                    "volume": volume, "open_interest": oi,
+                    "volume": volume, "open_interest": oi, "src": "tradier",
                 }
                 aid = _save_alert(ticker, "options_sweep", direction, notional, details)
                 alerts.append({
@@ -261,6 +271,7 @@ def _sweeps_volume_proxy(tickers: list[str]) -> list[dict]:
             "close": close,
             "volume_ratio": round(vol_ratio, 2),
             "note": "Volume-proxy sweep signal (no options API configured)",
+            "src": latest.get("src"),
         }
         aid = _save_alert(ticker, "options_sweep", direction, notional, details)
         alerts.append({
@@ -287,40 +298,32 @@ def _next_expiry() -> str:
 # ── Alert history ─────────────────────────────────────────────────────────────
 
 def get_recent_alerts(hours: int = 24, alert_type: Optional[str] = None) -> list[dict]:
-    cutoff = (datetime.now() - timedelta(hours=hours)).isoformat()
-    con = _con()
-    cur = con.cursor()
+    """
+    Stored flow alerts, largest first. `simulated` is True unless the alert
+    names a real data source; once a real feed is connected those are left out.
+    """
+    sql = ("SELECT id, ticker, alert_type, direction, size_usd, details, sector_key, alerted_at "
+           "FROM flow_alerts WHERE alerted_at >= datetime('now', ?)")
+    args: list = [f"-{int(hours)} hours"]
     if alert_type:
-        cur.execute(
-            """
-            SELECT id, ticker, alert_type, direction, size_usd, details, sector_key, alerted_at
-            FROM flow_alerts
-            WHERE alerted_at >= ? AND alert_type = ?
-            ORDER BY size_usd DESC
-            """,
-            (cutoff, alert_type),
-        )
-    else:
-        cur.execute(
-            """
-            SELECT id, ticker, alert_type, direction, size_usd, details, sector_key, alerted_at
-            FROM flow_alerts
-            WHERE alerted_at >= ?
-            ORDER BY size_usd DESC
-            """,
-            (cutoff,),
-        )
-    rows = cur.fetchall()
+        sql += " AND alert_type = ?"
+        args.append(alert_type)
+    con = _con()
+    rows = con.execute(sql + " ORDER BY size_usd DESC", args).fetchall()
     con.close()
-    return [
-        {
-            "id": r[0], "ticker": r[1], "alert_type": r[2],
-            "direction": r[3], "size_usd": r[4],
-            "details": json.loads(r[5]) if r[5] else {},
-            "sector_key": r[6], "alerted_at": r[7],
-        }
-        for r in rows
-    ]
+    out = []
+    for r in rows:
+        details = json.loads(r[5]) if r[5] else {}
+        simulated = details.get("src") in (None, "", "sim")
+        if simulated and live_source_configured():
+            continue
+        out.append({
+            "id": r[0], "ticker": r[1], "alert_type": r[2], "direction": r[3], "size_usd": r[4],
+            "details": details, "sector_key": r[6],
+            "alerted_at": str(r[7]).replace(" ", "T") + "Z",     # stored in UTC
+            "simulated": simulated,
+        })
+    return out
 
 
 def detect_insider_flow(tickers: Optional[list[str]] = None) -> list[dict]:
@@ -348,6 +351,7 @@ def detect_insider_flow(tickers: Optional[list[str]] = None) -> list[dict]:
             "sell_value": round(flow["sell_value"], 0),
             "transactions": flow["txns"],
             "note": "Real insider transactions (Finnhub)",
+            "src": "finnhub",
         }
         aid = _save_alert(ticker, "insider_flow", flow["direction"], notional, details)
         alerts.append({

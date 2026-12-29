@@ -1,0 +1,7 @@
+# Optional extras for LA CENTRAL SRT. The dashboard works without them.
+
+# Live Discord messages and slash commands
+discord.py>=2.4
+
+# Lets Claude write the read (needs an Anthropic API key in Keys)
+anthropic

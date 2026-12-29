@@ -1,7 +1,8 @@
 """
-REGIME Dashboard — master circuit breaker for the day-trading brain.
+Market regime: one score from technicals, news and Reddit, plus a VIX override.
 
-Regime Score = (Technical Bias × 0.4) + (News Sentiment × 0.4) + (Reddit Momentum × 0.2)
+Regime Score = (Technical Bias × 0.4) + (News Sentiment × 0.4) + (Reddit Momentum × 0.2),
+reweighted over whichever of the three actually have data.
 
 Regimes:
   risk_on      — Risk-On / Hyper-Growth Momentum
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from engine.trading.market_data import (
-    get_sector_technical_bias, get_vix_level, get_technical_bias,
+    get_sector_technical_bias, get_vix_level, get_technical_bias, live_source_configured,
 )
 from engine.trading.sentiment import get_sector_sentiment, get_aggregate_sentiment
 from engine.trading.tickers import SECTOR_MAP, get_all_tickers
@@ -54,60 +55,49 @@ def _compute_tech_bias() -> float:
     return sum(biases) / len(biases)
 
 
-def _compute_news_sentiment() -> float:
-    """Average news/reddit combined score across all tracked tickers."""
-    tickers = get_all_tickers()
-    scores = []
-    for t in tickers:
-        s = get_aggregate_sentiment(t)
-        scores.append(s["combined_score"])
-    return sum(scores) / len(scores) if scores else 0.0
+def _compute_news_sentiment(scores: list[dict]) -> float | None:
+    """Average combined score of the tickers that have any sentiment data."""
+    vals = [s["combined_score"] for s in scores if s["news_score"] is not None or s["reddit_score"] is not None]
+    return sum(vals) / len(vals) if vals else None
 
 
-def _compute_reddit_momentum() -> float:
-    """
-    Fraction of tickers with positive reddit sentiment, normalized to [-1,+1].
-    """
-    tickers = get_all_tickers()
-    positives = 0
-    for t in tickers:
-        s = get_aggregate_sentiment(t)
-        if s["reddit_score"] > 0.05:
-            positives += 1
-    ratio = positives / len(tickers) if tickers else 0.5
-    return (ratio - 0.5) * 2.0  # map [0,1] → [-1,+1]
+def _compute_reddit_momentum(scores: list[dict]) -> float | None:
+    """Share of tickers with positive Reddit sentiment, mapped to [-1, +1]."""
+    vals = [s["reddit_score"] for s in scores if s["reddit_score"] is not None]
+    if not vals:
+        return None
+    return (sum(v > 0.05 for v in vals) / len(vals) - 0.5) * 2.0
 
 
 def compute_regime_score() -> dict:
     """
-    Compute the composite regime score and classify into one of the three regimes.
+    Composite regime score. Components without data are dropped and the others
+    reweighted, so a missing feed never pulls the score toward zero.
     """
-    tech_bias = _compute_tech_bias()
-    news_sent = _compute_news_sentiment()
-    reddit_mom = _compute_reddit_momentum()
+    scores = [get_aggregate_sentiment(t) for t in get_all_tickers()]
+    parts = {
+        "tech_bias": (_compute_tech_bias(), 0.4),
+        "news_sentiment": (_compute_news_sentiment(scores), 0.4),
+        "reddit_momentum": (_compute_reddit_momentum(scores), 0.2),
+    }
     vix = get_vix_level()
-
-    raw_score = (tech_bias * 0.4) + (news_sent * 0.4) + (reddit_mom * 0.2)
+    total = sum(w for v, w in parts.values() if v is not None)
+    raw_score = sum(v * w for v, w in parts.values() if v is not None) / total if total else 0.0
 
     # VIX override: hard push to risk-off if VIX spikes
-    if vix > VIX_RISK_OFF:
+    if vix is not None and vix > VIX_RISK_OFF:
         raw_score = min(raw_score, -0.2)
 
     regime = _classify(raw_score, vix)
-    actions = _regime_actions(regime)
-
     result = {
         "regime": regime,
         "regime_label": REGIME_LABELS[regime],
         "regime_color": REGIME_COLORS[regime],
         "regime_score": round(raw_score, 4),
-        "components": {
-            "tech_bias": round(tech_bias, 4),
-            "news_sentiment": round(news_sent, 4),
-            "reddit_momentum": round(reddit_mom, 4),
-        },
-        "vix_level": round(vix, 2),
-        "actions": actions,
+        "components": {k: round(v, 4) if v is not None else None for k, (v, _) in parts.items()},
+        "vix_level": round(vix, 2) if vix is not None else None,
+        "actions": _regime_actions(regime),
+        "simulated": not live_source_configured(),
         "snapshot_at": datetime.now().isoformat(),
     }
 
@@ -115,8 +105,8 @@ def compute_regime_score() -> dict:
     return result
 
 
-def _classify(score: float, vix: float) -> str:
-    if vix > VIX_RISK_OFF or score < -0.15:
+def _classify(score: float, vix: float | None) -> str:
+    if (vix is not None and vix > VIX_RISK_OFF) or score < -0.15:
         return "risk_off"
     elif score > 0.15:
         return "risk_on"
@@ -127,23 +117,22 @@ def _classify(score: float, vix: float) -> str:
 def _regime_actions(regime: str) -> list[str]:
     actions_map = {
         "risk_on": [
-            "Prioritize high-beta tech — long setups in NVDA, ASTS, IONQ",
-            "Enable micro-cap momentum scanners",
-            "Day trade long bias with normal stop-losses",
-            "Watch for CoWoS/packaging breakouts: AMKR, ASX",
+            "High-beta tech leads: NVDA, ASTS, IONQ",
+            "Long momentum setups have the wind behind them",
+            "Usual stop distances apply",
+            "Watch chip packaging for breakouts: AMKR, ASX",
         ],
         "defensive": [
-            "Flag capital rotation out of NVDA/AMD",
-            "Auto-route focus to infrastructure value: VRT, CEG, ETN",
-            "Monitor energy utilities for new 52-week highs (VST, NEE)",
-            "Reduce position size in speculative names",
+            "Watch for money leaving NVDA and AMD",
+            "Infrastructure tends to hold up better: VRT, CEG, ETN",
+            "Check utilities for new highs: VST, NEE",
+            "Use smaller size in speculative names",
         ],
         "risk_off": [
-            "TIGHTEN stop-losses on all open day trades immediately",
-            "HALT all automated long-bias scanners",
-            "Generate DCA buy alerts on discounted mega-caps: NVDA, AMD, MSFT",
-            "Monitor VIX for mean-reversion signal below 20",
-            "Shift capital to short-duration Treasuries or cash equivalents",
+            "Tighten stops on open day trades",
+            "Skip new long momentum trades",
+            "List quality names to buy lower: NVDA, AMD, MSFT",
+            "Watch for the VIX to fall back under 20",
         ],
     }
     return actions_map.get(regime, [])
@@ -206,7 +195,6 @@ def detect_rotation() -> dict:
 # ── Regime history ────────────────────────────────────────────────────────────
 
 def get_regime_history(days: int = 7) -> list[dict]:
-    cutoff = (datetime.now() - timedelta(days=days)).isoformat()
     con = _con()
     cur = con.cursor()
     cur.execute(
@@ -214,11 +202,11 @@ def get_regime_history(days: int = 7) -> list[dict]:
         SELECT regime, regime_score, tech_bias, news_sentiment,
                reddit_momentum, vix_level, snapshot_at
         FROM regime_snapshots
-        WHERE snapshot_at >= ?
+        WHERE snapshot_at >= datetime('now', ?)
         ORDER BY snapshot_at DESC
         LIMIT 100
         """,
-        (cutoff,),
+        (f"-{int(days)} days",),
     )
     rows = cur.fetchall()
     con.close()

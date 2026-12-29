@@ -1,20 +1,10 @@
-/* ════════════════════════════════════════════════════════════════════════
-   JARVIS Microstructure — 100% free, client-side market-microstructure sim.
+/* The "order flow illustration" in the ticker drawer: window.MicroSim
 
-   Premium order-flow analytics (Cumulative Volume Delta, order-book
-   absorption / imbalance) normally cost a fortune in data fees. This module
-   generates plausible, deterministic-ish synthetic flow seeded by a ticker's
-   conviction so the visuals correlate with the rest of the dashboard — no
-   API keys, no websockets, no cost.
+   Real order flow data is expensive, so this draws a made-up volume delta line
+   and bid/ask balance that lean the way the ticker's score leans. The drawer
+   labels it as an illustration.
 
-     MicroSim.create('cvdCanvas', { bias: net_score })
-        → { start(), stop(), imbalance(), destroy() }
-
-   • CVD delta line: a momentum random-walk drawn on a scrolling canvas, the
-     line glows neon-green when delta is rising, hot-coral when falling.
-   • Order-book imbalance: a 0..1 bid-share that drifts and occasionally
-     prints sudden "absorption blocks" — consumed by the dual-color OBI bar.
-   ════════════════════════════════════════════════════════════════════════ */
+     MicroSim.create('cvdCanvas', { bias: net_score }) -> { start, stop, imbalance, destroy } */
 (function (w) {
   'use strict';
 

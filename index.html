@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>JARVIS // YP Strategic Research — Day Trading Command Center</title>
+<title>LA CENTRAL SRT, YP Strategic Research</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Orbitron:wght@400;600;800;900&display=swap" rel="stylesheet">
@@ -89,7 +89,7 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
 #chart-spinner{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(3,6,10,.8);font-size:10px;color:var(--dim);letter-spacing:2px;font-family:'Orbitron',sans-serif}
 #chart-spinner.show{display:flex}
 
-/* ===== JARVIS PANEL ===== */
+/* ===== LA CENTRAL SRT PANEL ===== */
 #right{grid-area:right;display:flex;flex-direction:column}
 #j-status{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--bg-2);flex-shrink:0}
 .orb{width:32px;height:32px;border-radius:50%;background:radial-gradient(circle at 35% 35%,rgba(0,229,255,0.4),rgba(0,229,255,0.05) 60%,transparent);border:1px solid rgba(0,229,255,0.3);flex-shrink:0;transition:all .3s}
@@ -268,13 +268,13 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
   </div>
 </main>
 
-<!-- RIGHT: JARVIS -->
+<!-- RIGHT: LA CENTRAL SRT -->
 <aside id="right" class="panel">
-  <div class="ph"><span>JARVIS</span><span class="tag">DAY TRADING AI</span></div>
+  <div class="ph"><span>LA CENTRAL SRT</span><span class="tag">DAY TRADING AI</span></div>
   <div id="j-status">
     <div class="orb" id="orb"></div>
     <div>
-      <div class="jname">JARVIS</div>
+      <div class="jname">LA CENTRAL SRT</div>
       <div class="jstate" id="orb-state">ONLINE // STANDBY</div>
     </div>
   </div>
@@ -373,7 +373,7 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
 
 <script>
 // =============================================================
-// JARVIS v3 — YP Strategic Research — Day Trading Command Center
+// LA CENTRAL SRT — YP Strategic Research — Day Trading Command Center
 // =============================================================
 
 /* ---- TICKER DATABASE ---- */
@@ -605,7 +605,7 @@ function drawChart(candles, ind) {
     ctx.font = '10px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
     ctx.fillText('SELECT A TICKER — USE SEARCH OR CLICK WATCHLIST', W/2, H/2 - 8);
-    ctx.fillText('JARVIS LOADS INTRADAY CANDLES AUTOMATICALLY', W/2, H/2 + 10);
+    ctx.fillText('LA CENTRAL SRT LOADS INTRADAY CANDLES AUTOMATICALLY', W/2, H/2 + 10);
     return;
   }
 
@@ -1186,7 +1186,7 @@ function dayTradeSetup(sym, q, candles, ind) {
 }
 
 /* =========================================================
-   JARVIS AI — CHAT + VOICE
+   LA CENTRAL SRT AI — CHAT + VOICE
    ========================================================= */
 const chatLog = document.getElementById('chat-log');
 const orb = document.getElementById('orb');
@@ -1202,7 +1202,7 @@ function setOrbState(s) {
 
 function addMsg(text, role='jarvis') {
   const div = document.createElement('div'); div.className=`msg ${role}`;
-  const head = role==='jarvis'?'JARVIS':role==='user'?'YP':'SYS';
+  const head = role==='jarvis'?'LA CENTRAL':role==='user'?'YP':'SYS';
   div.innerHTML = `<div class="head">${head}</div>${text}`;
   chatLog.appendChild(div); chatLog.scrollTop=chatLog.scrollHeight;
 }
@@ -1508,7 +1508,7 @@ async function boot() {
   const cfg = getSettings();
   const aiStatus = cfg.geminiKey ? 'Gemini AI <strong>ACTIVE</strong>' : 'Gemini AI offline — click ⚙ to add key';
   const dataStatus = (cfg.finnhubKey && cfg.dataSource==='finnhub') ? 'Finnhub feed' : 'Yahoo Finance';
-  addMsg(`JARVIS v4 online. ${aiStatus} · Data: ${dataStatus}. Day Trading Command Center initializing.`, 'system');
+  addMsg(`LA CENTRAL SRT online. ${aiStatus} · Data: ${dataStatus}. Day Trading Command Center initializing.`, 'system');
 
   const et = new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}));
   document.getElementById('brief-date') && (document.getElementById('brief-date').textContent = et.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}));
@@ -1758,7 +1758,7 @@ const GEMINI_MODELS = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']
 async function callGemini(userMsg) {
   const s = getSettings();
   if (!s.geminiKey) return null;
-  const sys = 'You are JARVIS, elite day trading AI for YP Strategic Research. Style: tactical, high signal-to-noise, max 200 words. Lead with the actionable insight. Use HTML only (no markdown): <strong> for tickers/prices, <span class="pos"> for bullish, <span class="neg"> for bearish. Never invent prices — use only the provided market context.';
+  const sys = 'You are LA CENTRAL SRT, elite day trading AI for YP Strategic Research. Style: tactical, high signal-to-noise, max 200 words. Lead with the actionable insight. Use HTML only (no markdown): <strong> for tickers/prices, <span class="pos"> for bullish, <span class="neg"> for bearish. Never invent prices — use only the provided market context.';
   const body = JSON.stringify({
     system_instruction: { parts: [{text: sys}] },
     contents: [{ role:'user', parts:[{text: buildGeminiContext() + '\n\nUser: ' + userMsg}] }],
