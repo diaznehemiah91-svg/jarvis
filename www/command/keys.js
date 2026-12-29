@@ -31,11 +31,13 @@ const KEYS = {
       `In the ${link('https://discord.com/developers/applications', 'Discord Developer Portal')}, create an application named LA CENTRAL SRT and open its Bot page.`,
       'Turn on Message Content Intent, then reset and copy the bot token. Paste it below and save.',
       'Use the invite link that appears here to add the bot to your server. You need the Manage Server permission there.',
+      'For a room where you cannot add bots: make your own server, press Follow on its announcement channels and send them to one channel there. Read that channel.',
       'In Discord, turn on Developer Mode under Advanced settings. Then right-click a channel and choose Copy Channel ID.',
     ],
     fields: [
       { id: 'bot_token', label: 'Bot token', secret: true },
       { id: 'channels', label: 'Channels to read', hint: 'One or more channel IDs, separated by commas', from: (st) => (st.channels || []).join(', ') },
+      { id: 'admins', label: 'Admins to credit in followed posts', hint: 'Names, separated by commas', from: (st) => (st.admins || []).join(', ') },
       { id: 'post_channel', label: 'Channel to post in', hint: 'One channel ID', from: (st) => st.post_channel || '' },
       { id: 'webhook', label: 'Webhook URL (only if you post without a bot)', secret: true },
       { id: 'digests', label: 'Post a digest before the open and after the close', toggle: true, from: (st) => !!st.digests },
@@ -43,8 +45,8 @@ const KEYS = {
     status: () => call('getDiscordStatus'),
     save: async (v, st) => {
       let out = null;
-      const was = { channels: (st?.channels || []).join(', '), post_channel: st?.post_channel || '', digests: !!st?.digests };
-      for (const id of ['bot_token', 'webhook', 'channels', 'post_channel', 'digests']) {
+      const was = { channels: (st?.channels || []).join(', '), admins: (st?.admins || []).join(', '), post_channel: st?.post_channel || '', digests: !!st?.digests };
+      for (const id of ['bot_token', 'webhook', 'channels', 'admins', 'post_channel', 'digests']) {
         const now = id === 'digests' ? !!v.digests : v[id] || '';
         const changed = id in was ? now !== was[id] : now !== '';
         if (changed) out = await call('setApiKey', 'discord_' + id, id === 'digests' ? (now ? '1' : '') : now);
@@ -54,7 +56,7 @@ const KEYS = {
     },
     clear: async () => {
       let out = null;
-      for (const id of ['bot_token', 'webhook', 'channels', 'post_channel', 'digests']) out = await call('setApiKey', 'discord_' + id, '');
+      for (const id of ['bot_token', 'webhook', 'channels', 'admins', 'post_channel', 'digests']) out = await call('setApiKey', 'discord_' + id, '');
       return out;
     },
     extra: (st) => `

@@ -43,6 +43,7 @@ PERMISSIONS = 1 << 10 | 1 << 11 | 1 << 14 | 1 << 16
 
 K_WEBHOOK, K_TOKEN = "__discord_webhook__", "__discord_bot_token__"
 K_CHANNELS, K_POST, K_DIGESTS = "__discord_channel_id__", "__discord_post_channel__", "__discord_digests__"
+K_ADMINS = "__discord_admins__"     # names to look for in posts from followed channels
 K_BEAT = "__central_bot__"            # the bot's heartbeat
 K_SYMBOLS = "__central_symbols__"     # your watchlist, left here for the bot process
 
@@ -88,6 +89,12 @@ def channel_ids() -> list[str]:
 def post_channel() -> str:
     """Channel to post in, or ''."""
     return next(iter(_ids(store.get_setting(K_POST, "DISCORD_POST_CHANNEL_ID"))), "")
+
+
+def admin_names() -> list[str]:
+    """Names to credit a followed post to when its text names them, longest first."""
+    names = re.split(r"[,;\n]+", str(store.get_setting(K_ADMINS, "DISCORD_ADMINS") or ""))
+    return sorted({n.strip() for n in names if n.strip()}, key=len, reverse=True)
 
 
 def digests_on() -> bool:
@@ -139,6 +146,13 @@ def _check_post_channel(text: str) -> str:
     return channel
 
 
+def _check_admins(text: str) -> str:
+    names = [n.strip() for n in re.split(r"[,;\n]+", text) if n.strip()]
+    if any(len(n) > 40 for n in names):
+        raise ValueError("Write each name as Discord shows it, separated by commas.")
+    return ",".join(dict.fromkeys(names))
+
+
 def _check_switch(text: str) -> bool:
     return text.lower() in ("1", "true", "on", "yes")
 
@@ -147,6 +161,7 @@ _SETTINGS = {
     "webhook": (K_WEBHOOK, _check_webhook), "bot_token": (K_TOKEN, _check_token),
     "channels": (K_CHANNELS, _check_channels), "channel_id": (K_CHANNELS, _check_channels),
     "post_channel": (K_POST, _check_post_channel), "digests": (K_DIGESTS, _check_switch),
+    "admins": (K_ADMINS, _check_admins),
 }
 
 
@@ -284,14 +299,38 @@ def from_api(m: dict, channel_id: str, channel: str) -> dict | None:
     extras += [f"forwarded: {(s.get('message') or {}).get('content')}" for s in m.get("message_snapshots") or []]
     if m.get("poll"):
         extras.append(f"poll: {(m['poll'].get('question') or {}).get('text')}")
+    content = re.sub(r"<@!?([0-9]+)>", lambda x: _at(names.get(x[1])), m.get("content") or "")
+    name = (m.get("member") or {}).get("nick") or author.get("global_name") or author.get("username") or "unknown"
+    bot = bool(author.get("bot"))
+    if followed(m):
+        # Discord posts a followed channel's messages through a webhook named after the
+        # source, such as "Some Server #alerts", and does not say who wrote them there.
+        # They are people's calls, not a bot's, so they count in the room's score.
+        bot = False
+        said_by = admin_in(" ".join([content, *[str(x) for x in extras if x]]))
+        name = f"{said_by} via {name}" if said_by else name
     return {
         "id": str(m["id"]), "channel_id": channel_id, "channel": channel,
-        "author_id": str(author.get("id") or ""),
-        "author": (m.get("member") or {}).get("nick") or author.get("global_name") or author.get("username") or "unknown",
-        "bot": bool(author.get("bot")),
-        "content": re.sub(r"<@!?([0-9]+)>", lambda x: _at(names.get(x[1])), m.get("content") or ""),
-        "extras": [x for x in extras if x], "ts": message_time(m["id"]),
+        "author_id": str(author.get("id") or ""), "author": name, "bot": bot,
+        "content": content, "extras": [x for x in extras if x], "ts": message_time(m["id"]),
     }
+
+
+CROSSPOSTED = 1 << 1    # message flag: this copy came from a followed announcement channel
+
+
+def followed(m: dict) -> bool:
+    """True for a post that arrived from an announcement channel you follow."""
+    ref = m.get("message_reference") or {}
+    return bool(m.get("webhook_id")) and bool(int(m.get("flags") or 0) & CROSSPOSTED or ref.get("guild_id"))
+
+
+def admin_in(text: str) -> str:
+    """The first name from the admin list that the text names as a whole word, or ''."""
+    for n in admin_names():
+        if re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", text, re.IGNORECASE):
+            return n
+    return ""
 
 
 def _readable(text) -> str:
@@ -804,7 +843,7 @@ def status() -> dict:
         con.close()
     return {
         "state": state, "message": message, "token": bool(token), "webhook": bool(webhook_url()),
-        "channels": ids, "post_channel": post_channel(), "digests": digests_on(), "invite_url": invite_url(),
+        "channels": ids, "post_channel": post_channel(), "digests": digests_on(), "admins": admin_names(), "invite_url": invite_url(),
         "bot": {"online": beat["online"], "name": beat["name"], "last_seen": beat["at"] or None, "guilds": beat["guilds"],
                 "channels": [{"id": c["id"], "name": c["name"], "guild": c["guild"],
                               "messages_24h": counts.get(c["id"], (0, None))[0],

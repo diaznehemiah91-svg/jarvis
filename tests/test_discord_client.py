@@ -145,6 +145,20 @@ class ReadingTest(DiscordCase):
         self.assertIsNone(m["score"])           # a shared link's title is not the member's opinion
         self.assertIsNone(dc.from_api({**raw, "type": 7}, ROOM, "room"))
 
+    def test_followed_channel_post_counts_and_names_the_admin(self):
+        dc.set_setting("admins", "KingBee, Mike")
+        raw = {"id": message()["id"], "type": 0, "webhook_id": "42", "flags": 2,
+               "message_reference": {"guild_id": "100", "channel_id": "200"},
+               "author": {"id": "42", "username": "Some Room #alerts", "bot": True},
+               "content": "Mike: NVDA 190c over 186"}
+        row = dc.from_api(raw, ROOM, "feed")
+        self.assertFalse(row["bot"])
+        self.assertEqual(row["author"], "Mike via Some Room #alerts")
+        plain = dc.from_api({**raw, "content": "SPY puts here"}, ROOM, "feed")
+        self.assertEqual(plain["author"], "Some Room #alerts")
+        hook = {k: v for k, v in raw.items() if k not in ("flags", "message_reference")}
+        self.assertTrue(dc.from_api(hook, ROOM, "feed")["bot"])     # an ordinary webhook stays a bot
+
     def test_messages_deleted_while_away_are_dropped(self):
         rows = [message(i, ago=100 * i) for i in range(1, 6)]
         dc.ingest(*rows)

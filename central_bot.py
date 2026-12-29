@@ -240,6 +240,8 @@ def as_api(m: discord.Message) -> dict:
         return {"id": u.id, "username": u.name, "global_name": u.display_name, "bot": u.bot}
     return {
         "id": m.id, "type": m.type.value, "author": person(m.author), "content": m.content, "mentions": [person(u) for u in m.mentions],
+        "webhook_id": m.webhook_id, "flags": m.flags.value,
+        "message_reference": {"guild_id": m.reference.guild_id, "channel_id": m.reference.channel_id} if m.reference else None,
         "attachments": [{"content_type": a.content_type} for a in m.attachments],
         "embeds": [{"title": e.title, "description": e.description} for e in m.embeds],
         "sticker_items": [{"name": s.name} for s in m.stickers],

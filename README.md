@@ -39,7 +39,7 @@ Open **Keys** in the top bar. Everything you paste there is stored in `jarvis.db
 
 Without a price feed, the Overview, Sectors, Ideas, Options and Flow screens show made-up figures and say so. The news and Discord scores never use made-up data.
 
-You can use environment variables instead: `FINNHUB_API_KEY`, `WEBULL_APP_KEY`, `WEBULL_APP_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_POST_CHANNEL_ID`, `DISCORD_WEBHOOK_URL`, `ELEVENLABS_API_KEY`, `X_BEARER_TOKEN`, `CENTRAL_ANTHROPIC_KEY`. Never write a key into a file in this folder: the repository is public.
+You can use environment variables instead: `FINNHUB_API_KEY`, `WEBULL_APP_KEY`, `WEBULL_APP_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_POST_CHANNEL_ID`, `DISCORD_WEBHOOK_URL`, `DISCORD_ADMINS`, `ELEVENLABS_API_KEY`, `X_BEARER_TOKEN`, `CENTRAL_ANTHROPIC_KEY`. Never write a key into a file in this folder: the repository is public.
 
 ## Set up the Discord bot
 
@@ -48,6 +48,16 @@ You can use environment variables instead: `FINNHUB_API_KEY`, `WEBULL_APP_KEY`, 
 3. Paste the token under Keys, Discord. Use the invite link that appears to add the bot to your server. You need the Manage Server permission there.
 4. In Discord, turn on Developer Mode, right-click a channel and choose **Copy Channel ID**. Paste the channels to read and the channel to post in.
 5. For slash commands, run `pip install discord.py`. Without it the dashboard still reads your channels.
+
+### A room where you can't add bots
+
+If you only read a trading room, you can't invite a bot there. Make your own server instead:
+
+1. Create a server and a text channel in it, such as `#room-feed`.
+2. In the room, open each announcement channel you want and press **Follow**, choosing your server and that channel. Only announcement channels show Follow, and only new posts come through.
+3. Invite the bot to your own server and read `#room-feed`.
+
+Discord delivers followed posts under the source channel's name, not the person who wrote them. Under Keys, Discord, list the admins' names (or set `DISCORD_ADMINS`) and a post that names one is credited to them, such as "Mike via Room #alerts". Followed posts count toward the room score.
 
 The bot starts and stops with the dashboard. Commands: `/pulse`, `/split`, `/quote`, `/headlines`, `/room`, `/note`, `/central`.
 
